@@ -42,11 +42,9 @@ fn main() {
     nlmsg.emit(&mut txbuf).unwrap();
     socket.send(&txbuf, 0).unwrap();
 
-    let mut rxbuf = Vec::with_capacity(8192);
-    let mut offset = 0;
-    let mut size = 0;
     'outer: loop {
-        size += socket.recv(&mut rxbuf, 0).unwrap();
+        let (rxbuf, _) = socket.recv_from_full().unwrap();
+        let mut offset = 0;
 
         loop {
             let buf = &rxbuf[offset..];
@@ -69,7 +67,7 @@ fn main() {
             }
 
             offset += msg.header.length as usize;
-            if offset == size || msg.header.length == 0 {
+            if offset == rxbuf.len() || msg.header.length == 0 {
                 break;
             }
         }
