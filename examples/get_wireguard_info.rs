@@ -3,12 +3,13 @@
 #[path = "common/support.rs"]
 mod common;
 
-use std::env::args;
+use std::{env::args, process::ExitCode};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use libc::NETLINK_GENERIC;
 use netlink_packet_core::{
-    Emitable, NetlinkMessage, NetlinkPayload, NLM_F_DUMP, NLM_F_REQUEST,
+    DoneMessage, Emitable, NetlinkMessage, NetlinkPayload, NLM_F_DUMP,
+    NLM_F_REQUEST,
 };
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_wireguard::{
@@ -17,11 +18,11 @@ use netlink_packet_wireguard::{
 };
 use netlink_sys::{Socket, SocketAddr};
 
-fn main() {
+fn main() -> ExitCode {
     let argv: Vec<String> = args().collect();
     if argv.len() < 2 {
         eprintln!("Usage: get_wireguard_info <ifname>");
-        return;
+        return ExitCode::FAILURE;
     }
 
     let mut socket = Socket::new(NETLINK_GENERIC as isize).unwrap();
@@ -57,13 +58,19 @@ fn main() {
                 .unwrap();
 
             match msg.payload {
-                NetlinkPayload::Done(_) => break 'outer,
+                NetlinkPayload::Done(done) => {
+                    if let Err(message) = check_dump_done(&done) {
+                        eprintln!("{message}");
+                        return ExitCode::FAILURE;
+                    }
+                    break 'outer;
+                }
                 NetlinkPayload::InnerMessage(genlmsg) => {
                     print_wg_payload(genlmsg.payload);
                 }
                 NetlinkPayload::Error(err) => {
                     eprintln!("Received a netlink error message: {err:?}");
-                    return;
+                    return ExitCode::FAILURE;
                 }
                 _ => {}
             }
@@ -74,6 +81,22 @@ fn main() {
             }
         }
     }
+
+    ExitCode::SUCCESS
+}
+
+fn check_dump_done(done: &DoneMessage) -> Result<(), String> {
+    let Some(code) = done.code else {
+        return Ok(());
+    };
+    if code == 0 {
+        return Ok(());
+    }
+    let detail = done
+        .extended_ack_message()
+        .map(|message| format!(": {message}"))
+        .unwrap_or_default();
+    Err(format!("Received a netlink dump error {code}{detail}"))
 }
 
 fn print_wg_payload(wg: WireguardMessage) {
@@ -123,6 +146,9 @@ fn print_wg_peer(attrs: &[WireguardPeerAttribute]) {
             }
             WireguardPeerAttribute::RxBytes(v) => println!("  RxBytes: {}", v),
             WireguardPeerAttribute::TxBytes(v) => println!("  TxBytes: {}", v),
+            WireguardPeerAttribute::ProtocolVersion(v) => {
+                println!("  ProtocolVersion: {}", v)
+            }
             WireguardPeerAttribute::AllowedIps(ips) => {
                 for ip in ips {
                     print_wg_allowedip(&ip.attributes);
@@ -150,4 +176,32 @@ fn print_wg_allowedip(nlas: &[WireguardAllowedIpAttr]) -> Option<()> {
     })?;
     println!("  AllowedIp: {}/{}", ipaddr, cidr);
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use netlink_packet_core::{DoneMessage, ExtendedAckAttribute};
+
+    use super::check_dump_done;
+
+    #[test]
+    fn reports_dump_error_codes() {
+        assert_eq!(check_dump_done(&DoneMessage::empty()), Ok(()));
+        assert_eq!(check_dump_done(&DoneMessage::new(0)), Ok(()));
+        assert_eq!(
+            check_dump_done(&DoneMessage::new(-5)),
+            Err(String::from("Received a netlink dump error -5"))
+        );
+        assert_eq!(
+            check_dump_done(&DoneMessage::with_extended_ack(
+                -22,
+                vec![ExtendedAckAttribute::Msg(String::from(
+                    "invalid interface"
+                ))],
+            )),
+            Err(String::from(
+                "Received a netlink dump error -22: invalid interface"
+            ))
+        );
+    }
 }
