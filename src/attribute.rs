@@ -5,8 +5,8 @@ use std::convert::TryInto;
 use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, parse_string, parse_u16, parse_u32,
-    DecodeError, DefaultNla, Emitable, EncodeError, ErrorContext, Nla,
-    NlaBuffer, Parseable, NLA_F_NESTED,
+    DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError, ErrorContext,
+    Nla, NlaBuffer, Parseable, NLA_F_NESTED,
 };
 
 use super::peer::WireguardPeers;
@@ -66,7 +66,7 @@ impl Nla for WireguardAttribute {
         }
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             Self::IfIndex(v) => append_u32(out, *v),
             Self::IfName(s) => {
@@ -77,7 +77,7 @@ impl Nla for WireguardAttribute {
             Self::PublicKey(v) => append_bytes(out, v),
             Self::ListenPort(v) => append_u16(out, *v),
             Self::Fwmark(v) => append_u32(out, *v),
-            Self::Peers(v) => v.as_slice().emit(out)?,
+            Self::Peers(v) => v.as_slice().emit_nested(out)?,
             Self::Flags(v) => append_u32(out, v.bits()),
             Self::Other(attr) => return attr.emit_value(out),
         }
@@ -88,7 +88,7 @@ impl Nla for WireguardAttribute {
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardAttribute {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
-        Ok(match buf.kind() {
+        Ok(match buf.kind_bare() {
             WGDEVICE_A_IFINDEX => Self::IfIndex(
                 parse_u32(payload)
                     .context("invalid WGDEVICE_A_IFINDEX value")?,

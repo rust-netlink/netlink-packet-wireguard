@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use netlink_packet_core::{
-    DecodeError, Emitable, EncodeError, NlasIterator, Parseable,
+    DecodeError, EmitWriter, Emitable, EncodeError, NlasIterator, Parseable,
     ParseableParametrized,
 };
 use netlink_packet_generic::{GenlFamily, GenlHeader};
@@ -49,7 +49,7 @@ impl GenlFamily for WireguardMessage {
         "wireguard"
     }
 
-    fn version(&self) -> u8 {
+    fn outbound_version() -> u8 {
         1
     }
 
@@ -59,8 +59,8 @@ impl GenlFamily for WireguardMessage {
 }
 
 impl Emitable for WireguardMessage {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.attributes.as_slice().emit(out)
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.attributes.as_slice().emit_nested(out)
     }
 }
 
