@@ -17,7 +17,8 @@ use crate::{
     WireguardAllowedIpFlags, WireguardAttribute, WireguardCmd,
     WireguardDeviceFlags, WireguardIfName, WireguardMessage, WireguardPeer,
     WireguardPeerAttribute, WireguardPeerFlags, WireguardPresharedKey,
-    WireguardPrivateKey, WireguardPublicKey, WireguardTimeSpec,
+    WireguardPrivateKey, WireguardProtocolVersion, WireguardPublicKey,
+    WireguardTimeSpec,
 };
 
 // nlmon capture of netlink packet sent by `sudo wg` command with netlink
@@ -117,7 +118,9 @@ fn test_query_reply() {
                 WireguardPeerAttribute::PersistentKeepalive(25),
                 WireguardPeerAttribute::TxBytes(1917056),
                 WireguardPeerAttribute::RxBytes(30426264),
-                WireguardPeerAttribute::ProtocolVersion(1),
+                WireguardPeerAttribute::ProtocolVersion(
+                    WireguardProtocolVersion::V1,
+                ),
                 WireguardPeerAttribute::Endpoint(
                     std::net::SocketAddr::from_str("1.1.1.1:1111").unwrap(),
                 ),
@@ -147,6 +150,98 @@ fn test_query_reply() {
     header.emit(&mut buffer).unwrap();
     expected.emit(&mut buffer).unwrap();
     assert_eq!(&buffer, &raw);
+}
+
+// nlmon capture from the dev VM running Linux 7.3.9 and wireguard-tools
+// 1.0.20260223. `wg set` configured synthetic keys and addresses, and
+// `wg show wgcapture0 dump` generated this kernel reply.
+#[test]
+fn test_dev_query_reply_with_typed_fields() {
+    let raw =
+        decode_capture(include_str!("../tests/fixtures/wg_query_reply.b64"));
+    let header = GenlHeader::parse(&raw).unwrap();
+    assert_eq!(
+        header,
+        GenlHeader {
+            cmd: WireguardCmd::GetDevice.into(),
+            version: 1,
+        }
+    );
+
+    let message =
+        WireguardMessage::parse_with_param(&raw[4..], header).unwrap();
+    assert_eq!(message.cmd, WireguardCmd::GetDevice);
+    assert_eq!(
+        message.attributes[..4],
+        [
+            WireguardAttribute::ListenPort(51821),
+            WireguardAttribute::Fwmark(0x1234),
+            WireguardAttribute::IfIndex(36),
+            WireguardAttribute::IfName(
+                WireguardIfName::new("wgcapture0").unwrap()
+            ),
+        ]
+    );
+
+    let peer = single_peer(&message);
+    let peer_public_key = [
+        0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c,
+        0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
+        0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40,
+    ];
+    let preshared_key = [
+        0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c,
+        0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58,
+        0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60,
+    ];
+    assert_eq!(
+        peer.0[0],
+        WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+            peer_public_key
+        ))
+    );
+    assert_eq!(
+        peer.0[1],
+        WireguardPeerAttribute::PresharedKey(WireguardPresharedKey::new(
+            preshared_key
+        ))
+    );
+    assert_eq!(
+        peer.0[2],
+        WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
+            seconds: 0,
+            nano_seconds: 0,
+        })
+    );
+    assert_eq!(peer.0[3], WireguardPeerAttribute::PersistentKeepalive(25));
+    assert_eq!(peer.0[4], WireguardPeerAttribute::TxBytes(0));
+    assert_eq!(peer.0[5], WireguardPeerAttribute::RxBytes(0));
+    assert_eq!(
+        peer.0[6],
+        WireguardPeerAttribute::ProtocolVersion(WireguardProtocolVersion::V1)
+    );
+    assert_eq!(
+        peer.0[7],
+        WireguardPeerAttribute::Endpoint("192.0.2.1:51820".parse().unwrap())
+    );
+
+    let ips = allowed_ips(peer);
+    assert_ipv4_prefix(&ips[0], [192, 0, 2, 0], 24);
+    assert_eq!(
+        ips[1].0,
+        [
+            WireguardAllowedIpAttr::Cidr(64),
+            WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv6),
+            WireguardAllowedIpAttr::IpAddr(IpAddr::V6(
+                Ipv6Addr::from_str("2001:db8::").unwrap()
+            )),
+        ]
+    );
+
+    let mut emitted = Vec::new();
+    header.emit(&mut emitted).unwrap();
+    message.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, raw);
 }
 
 // nlmon capture of kernel netlink packet reply of `sudo wg setconf` command
@@ -359,7 +454,10 @@ fn test_fragmented_dump_replies() {
     );
     assert_eq!(first_peer.0[4], WireguardPeerAttribute::TxBytes(0));
     assert_eq!(first_peer.0[5], WireguardPeerAttribute::RxBytes(0));
-    assert_eq!(first_peer.0[6], WireguardPeerAttribute::ProtocolVersion(1));
+    assert_eq!(
+        first_peer.0[6],
+        WireguardPeerAttribute::ProtocolVersion(WireguardProtocolVersion::V1)
+    );
     let first_allowed_ips = allowed_ips(first_peer);
     assert_eq!(first_allowed_ips.len(), 139);
     assert_ipv4_prefix(&first_allowed_ips[0], [10, 0, 0, 0], 32);

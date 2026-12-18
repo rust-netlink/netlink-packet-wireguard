@@ -130,6 +130,7 @@ const WGPEER_A_PROTOCOL_VERSION: u16 = 10;
 const WGPEER_F_REMOVE_ME: u32 = 1;
 const WGPEER_F_REPLACE_ALLOWEDIPS: u32 = 2;
 const WGPEER_F_UPDATE_ONLY: u32 = 4;
+const WG_PROTOCOL_VERSION_1: u32 = 1;
 
 bitflags! {
     /// Flags of a WireGuard peer operation.
@@ -145,6 +146,44 @@ bitflags! {
     }
 }
 
+/// WireGuard protocol version carried by `WGPEER_A_PROTOCOL_VERSION`.
+///
+/// Version 1 is the only version currently defined by the kernel. Unknown
+/// values are retained for forward-compatible parsing and emission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WireguardProtocolVersion {
+    V1,
+    Other(u32),
+}
+
+impl From<u32> for WireguardProtocolVersion {
+    fn from(version: u32) -> Self {
+        match version {
+            WG_PROTOCOL_VERSION_1 => Self::V1,
+            _ => Self::Other(version),
+        }
+    }
+}
+
+impl From<WireguardProtocolVersion> for u32 {
+    fn from(version: WireguardProtocolVersion) -> Self {
+        match version {
+            WireguardProtocolVersion::V1 => WG_PROTOCOL_VERSION_1,
+            WireguardProtocolVersion::Other(version) => version,
+        }
+    }
+}
+
+impl std::fmt::Display for WireguardProtocolVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::V1 => f.write_str("1"),
+            Self::Other(version) => write!(f, "{version}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WireguardPeerAttribute {
@@ -156,7 +195,7 @@ pub enum WireguardPeerAttribute {
     RxBytes(u64),
     TxBytes(u64),
     AllowedIps(Vec<WireguardAllowedIp>),
-    ProtocolVersion(u32),
+    ProtocolVersion(WireguardProtocolVersion),
     Flags(WireguardPeerFlags),
     Other(DefaultNla),
 }
@@ -191,7 +230,7 @@ impl Nla for WireguardPeerAttribute {
             Self::RxBytes(v) => append_u64(out, *v),
             Self::TxBytes(v) => append_u64(out, *v),
             Self::AllowedIps(v) => v.as_slice().emit_nested(out)?,
-            Self::ProtocolVersion(v) => append_u32(out, *v),
+            Self::ProtocolVersion(v) => append_u32(out, u32::from(*v)),
             Self::Flags(v) => append_u32(out, v.bits()),
             Self::Other(v) => return v.emit_value(out),
         }
@@ -287,7 +326,8 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
             }
             WGPEER_A_PROTOCOL_VERSION => Self::ProtocolVersion(
                 parse_u32(payload)
-                    .context("invalid WGPEER_A_PROTOCOL_VERSION value")?,
+                    .context("invalid WGPEER_A_PROTOCOL_VERSION value")?
+                    .into(),
             ),
             WGPEER_A_FLAGS => {
                 Self::Flags(WireguardPeerFlags::from_bits_retain(
@@ -356,6 +396,25 @@ mod tests {
             endpoint,
         ));
         assert!(valid_endpoint.emit(&mut Vec::new()).is_ok());
+    }
+
+    #[test]
+    fn protocol_versions_and_unknowns_round_trip() {
+        for value in [0, WG_PROTOCOL_VERSION_1, 2, u32::MAX] {
+            let version = WireguardProtocolVersion::from(value);
+            assert_eq!(u32::from(version), value);
+
+            let attribute = WireguardPeerAttribute::ProtocolVersion(version);
+            let mut raw = Vec::new();
+            attribute.emit(&mut raw).unwrap();
+            assert_eq!(
+                WireguardPeerAttribute::parse(&NlaBuffer::new(&raw).unwrap())
+                    .unwrap(),
+                attribute
+            );
+        }
+        assert_eq!(WireguardProtocolVersion::V1.to_string(), "1");
+        assert_eq!(WireguardProtocolVersion::Other(42).to_string(), "42");
     }
 
     #[test]
