@@ -3,9 +3,9 @@
 // Work around a rustc false positive in zerocopy-derived packed structs.
 #![allow(uncommon_codepoints)]
 
-//! The `netlink-packet-wireguard` crate is designed to paring and emitting
-//! generic netlink packet for wireguard interface. The goal of this crate is
-//! saving crate user from reading kernel netlink codes.
+//! The `netlink-packet-wireguard` crate is designed to parse and emit generic
+//! netlink packets for WireGuard interfaces. The goal of this crate is to save
+//! users from reading kernel netlink code.
 
 mod allowedip;
 mod attribute;
