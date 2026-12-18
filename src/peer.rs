@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 
-use std::{convert::TryInto, net::SocketAddr};
+use std::{convert::TryInto, mem::size_of, net::SocketAddr};
 
 use bitflags::bitflags;
 use netlink_packet_core::{
-    append_bytes, append_i64, append_u16, append_u32, append_u64, parse_i64,
-    parse_u16, parse_u32, parse_u64, DecodeError, DefaultNla, EmitWriter,
-    Emitable, EncodeError, ErrorContext, Nla, NlaBuffer, NlasIterator,
-    Parseable, NLA_F_NESTED,
+    append_bytes, append_u16, append_u32, append_u64, parse_u16, parse_u32,
+    parse_u64, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
+    ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable, NLA_F_NESTED,
+};
+use zerocopy::{
+    byteorder::native_endian::I64 as NativeI64, FromBytes, Immutable,
+    IntoBytes, KnownLayout, Unaligned,
 };
 
 use super::{
@@ -67,7 +70,15 @@ impl std::ops::Deref for WireguardPeer {
     }
 }
 
-const TIMESPEC_LEN: usize = 16;
+/// `struct __kernel_timespec` from the Linux UAPI.
+#[derive(Debug, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
+#[repr(C, packed)]
+struct TimespecBuffer {
+    seconds: NativeI64,
+    nano_seconds: NativeI64,
+}
+
+const TIMESPEC_LEN: usize = size_of::<TimespecBuffer>();
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WireguardTimeSpec {
@@ -77,8 +88,11 @@ pub struct WireguardTimeSpec {
 
 impl Emitable for WireguardTimeSpec {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        append_i64(out, self.seconds);
-        append_i64(out, self.nano_seconds);
+        let raw = TimespecBuffer {
+            seconds: NativeI64::new(self.seconds),
+            nano_seconds: NativeI64::new(self.nano_seconds),
+        };
+        append_bytes(out, raw.as_bytes());
         Ok(())
     }
 }
@@ -86,19 +100,17 @@ impl Emitable for WireguardTimeSpec {
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardTimeSpec {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let data = buf.value();
-        if data.len() < TIMESPEC_LEN {
-            Err(format!(
+        let raw = TimespecBuffer::ref_from_bytes(data).map_err(|_| {
+            DecodeError::from(format!(
                 "Invalid WGPEER_A_LAST_HANDSHAKE_TIME, expecting size {}, but \
                  got {:?}",
                 TIMESPEC_LEN, data
-            )
-            .into())
-        } else {
-            Ok(Self {
-                seconds: parse_i64(&data[..8])?,
-                nano_seconds: parse_i64(&data[8..16])?,
-            })
-        }
+            ))
+        })?;
+        Ok(Self {
+            seconds: raw.seconds.get(),
+            nano_seconds: raw.nano_seconds.get(),
+        })
     }
 }
 

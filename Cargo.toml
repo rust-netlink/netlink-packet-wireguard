@@ -13,6 +13,7 @@ description = "Wireguard generic netlink packet definitions"
 netlink-packet-generic = "1.0.0-rc3"
 netlink-packet-core = "1.0.0"
 bitflags = "2"
+zerocopy = { version = "0.8", features = ["derive"] }
 
 [dev-dependencies]
 base64 = "0.22.1"
