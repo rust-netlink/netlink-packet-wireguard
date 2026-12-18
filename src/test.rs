@@ -5,7 +5,9 @@ use std::{
     str::FromStr,
 };
 
-use netlink_packet_core::{Emitable, ParseableParametrized};
+use netlink_packet_core::{
+    Emitable, NlaBuffer, Parseable, ParseableParametrized,
+};
 use netlink_packet_generic::GenlHeader;
 use pretty_assertions::assert_eq;
 
@@ -221,4 +223,21 @@ fn test_setconf_against_exiting_wg() {
     header.emit(&mut buffer).unwrap();
     expected.emit(&mut buffer).unwrap();
     assert_eq!(&buffer, &raw);
+}
+
+// The kernel's `WGALLOWEDIP_A_CIDR_MASK` policy is `NLA_U8`, so an empty or
+// oversized payload must be rejected instead of indexing the first byte.
+#[test]
+fn test_allowedip_cidr_mask_payload_length() {
+    let empty = [0x04, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00];
+    assert!(
+        WireguardAllowedIpAttr::parse(&NlaBuffer::new(&empty).unwrap())
+            .is_err()
+    );
+
+    let oversized = [0x06, 0x00, 0x03, 0x00, 0x20, 0x00, 0x00, 0x00];
+    assert!(WireguardAllowedIpAttr::parse(
+        &NlaBuffer::new(&oversized).unwrap()
+    )
+    .is_err());
 }
