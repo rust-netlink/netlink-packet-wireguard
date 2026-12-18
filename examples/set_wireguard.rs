@@ -89,8 +89,7 @@ fn main() {
     nlmsg.emit(&mut txbuf).unwrap();
     socket.send(&txbuf, 0).unwrap();
 
-    let mut rxbuf = Vec::with_capacity(8192);
-    socket.recv(&mut rxbuf, 0).unwrap();
+    let (rxbuf, _) = socket.recv_from_full().unwrap();
     let rx_packet =
         <NetlinkMessage<GenlMessage<WireguardMessage>>>::deserialize(&rxbuf)
             .unwrap();
