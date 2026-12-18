@@ -5,15 +5,19 @@ use std::{
     str::FromStr,
 };
 
-use netlink_packet_core::{Emitable, ParseableParametrized};
+use base64::prelude::{Engine as _, BASE64_STANDARD};
+use netlink_packet_core::{
+    Emitable, NlaBuffer, Parseable, ParseableParametrized,
+};
 use netlink_packet_generic::GenlHeader;
 use pretty_assertions::assert_eq;
 
 use crate::{
     WireguardAddressFamily, WireguardAllowedIp, WireguardAllowedIpAttr,
-    WireguardAttribute, WireguardCmd, WireguardDeviceFlags, WireguardMessage,
-    WireguardPeer, WireguardPeerAttribute, WireguardPeerFlags,
-    WireguardTimeSpec,
+    WireguardAllowedIpFlags, WireguardAttribute, WireguardCmd,
+    WireguardDeviceFlags, WireguardIfName, WireguardMessage, WireguardPeer,
+    WireguardPeerAttribute, WireguardPeerFlags, WireguardPresharedKey,
+    WireguardPrivateKey, WireguardPublicKey, WireguardTimeSpec,
 };
 
 // nlmon capture of netlink packet sent by `sudo wg` command with netlink
@@ -26,7 +30,9 @@ fn test_query_request() {
 
     let expected = WireguardMessage {
         cmd: WireguardCmd::GetDevice,
-        attributes: vec![WireguardAttribute::IfName("cn".to_string())],
+        attributes: vec![WireguardAttribute::IfName(
+            WireguardIfName::new("cn").unwrap(),
+        )],
     };
 
     let header = GenlHeader::parse(&raw[..]).unwrap();
@@ -82,26 +88,28 @@ fn test_query_reply() {
             WireguardAttribute::ListenPort(32812),
             WireguardAttribute::Fwmark(0),
             WireguardAttribute::IfIndex(3),
-            WireguardAttribute::IfName("cn".to_string()),
-            WireguardAttribute::PrivateKey([
+            WireguardAttribute::IfName(WireguardIfName::new("cn").unwrap()),
+            WireguardAttribute::PrivateKey(WireguardPrivateKey::new([
                 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
                 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-            ]),
-            WireguardAttribute::PublicKey([
+            ])),
+            WireguardAttribute::PublicKey(WireguardPublicKey::new([
                 204, 175, 16, 225, 169, 215, 208, 95, 242, 189, 210, 160, 241,
                 120, 45, 151, 70, 154, 28, 247, 190, 136, 15, 104, 117, 167,
                 121, 147, 93, 29, 33, 117,
-            ]),
+            ])),
             WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey([
+                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
                     119, 220, 154, 192, 179, 240, 197, 231, 91, 184, 211, 66,
                     45, 136, 236, 146, 209, 58, 52, 35, 34, 144, 135, 130, 21,
                     81, 87, 25, 105, 222, 160, 68,
-                ]),
-                WireguardPeerAttribute::PresharedKey([
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                ]),
+                ])),
+                WireguardPeerAttribute::PresharedKey(
+                    WireguardPresharedKey::new([
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    ]),
+                ),
                 WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
                     seconds: 1769415834,
                     nano_seconds: 262671874,
@@ -168,21 +176,21 @@ fn test_setconf_against_exiting_wg() {
     let expected = WireguardMessage {
         cmd: WireguardCmd::SetDevice,
         attributes: vec![
-            WireguardAttribute::IfName("wg0".to_string()),
-            WireguardAttribute::PrivateKey([
+            WireguardAttribute::IfName(WireguardIfName::new("wg0").unwrap()),
+            WireguardAttribute::PrivateKey(WireguardPrivateKey::new([
                 8, 248, 116, 15, 194, 135, 218, 122, 28, 68, 252, 26, 115, 92,
                 236, 243, 176, 158, 51, 129, 24, 34, 8, 117, 52, 139, 136, 172,
                 117, 91, 254, 89,
-            ]),
+            ])),
             WireguardAttribute::ListenPort(55555),
             WireguardAttribute::Fwmark(0),
             WireguardAttribute::Flags(WireguardDeviceFlags::ReplacePeers),
             WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey([
+                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
                     123, 255, 50, 140, 101, 107, 13, 162, 56, 88, 22, 238, 11,
                     71, 233, 220, 91, 186, 59, 247, 121, 130, 216, 220, 153,
                     52, 115, 237, 229, 114, 180, 15,
-                ]),
+                ])),
                 WireguardPeerAttribute::Flags(
                     WireguardPeerFlags::ReplaceAllowedIps,
                 ),
@@ -221,4 +229,252 @@ fn test_setconf_against_exiting_wg() {
     header.emit(&mut buffer).unwrap();
     expected.emit(&mut buffer).unwrap();
     assert_eq!(&buffer, &raw);
+}
+
+// The kernel's `WGALLOWEDIP_A_CIDR_MASK` policy is `NLA_U8`, so an empty or
+// oversized payload must be rejected instead of indexing the first byte.
+#[test]
+fn test_allowedip_cidr_mask_payload_length() {
+    let empty = [0x04, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00];
+    assert!(
+        WireguardAllowedIpAttr::parse(&NlaBuffer::new(&empty).unwrap())
+            .is_err()
+    );
+
+    let oversized = [0x06, 0x00, 0x03, 0x00, 0x20, 0x00, 0x00, 0x00];
+    assert!(WireguardAllowedIpAttr::parse(
+        &NlaBuffer::new(&oversized).unwrap()
+    )
+    .is_err());
+}
+
+// nlmon capture from the dev VM running Linux 7.3.9 and wireguard-tools
+// 1.0.20260223. `wg set wgtodo0 peer ... allowed-ips -192.0.2.1/32` produced
+// this incremental removal request.
+#[test]
+fn test_allowedip_remove_flag_capture() {
+    let raw = decode_capture(
+        "AQEAAAwAAgB3Z3RvZG8wAFQACIBQAACAJAABAPG3UK1S6osN2aBwrnDYdWHx9Iglrskr\
+         Z4ka/Lex9uBZKAAJgCQAAIAGAAEAAgAAAAgAAgDAAAIBBQADACAAAAAIAAQAAQAAAA==",
+    );
+    let expected = WireguardMessage {
+        cmd: WireguardCmd::SetDevice,
+        attributes: vec![
+            WireguardAttribute::IfName(
+                WireguardIfName::new("wgtodo0").unwrap(),
+            ),
+            WireguardAttribute::Peers(vec![WireguardPeer(vec![
+                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
+                    0xf1, 0xb7, 0x50, 0xad, 0x52, 0xea, 0x8b, 0x0d, 0xd9, 0xa0,
+                    0x70, 0xae, 0x70, 0xd8, 0x75, 0x61, 0xf1, 0xf4, 0x88, 0x25,
+                    0xae, 0xc9, 0x2b, 0x67, 0x89, 0x1a, 0xfc, 0xb7, 0xb1, 0xf6,
+                    0xe0, 0x59,
+                ])),
+                WireguardPeerAttribute::AllowedIps(vec![WireguardAllowedIp(
+                    vec![
+                        WireguardAllowedIpAttr::Family(
+                            WireguardAddressFamily::Ipv4,
+                        ),
+                        WireguardAllowedIpAttr::IpAddr(IpAddr::V4(
+                            Ipv4Addr::new(192, 0, 2, 1),
+                        )),
+                        WireguardAllowedIpAttr::Cidr(32),
+                        WireguardAllowedIpAttr::Flags(
+                            WireguardAllowedIpFlags::RemoveMe,
+                        ),
+                    ],
+                )]),
+            ])]),
+        ],
+    };
+    let header = GenlHeader::parse(&raw).unwrap();
+
+    assert_eq!(
+        header,
+        GenlHeader {
+            cmd: WireguardCmd::SetDevice.into(),
+            version: 1,
+        }
+    );
+    assert_eq!(
+        expected,
+        WireguardMessage::parse_with_param(&raw[4..], header).unwrap()
+    );
+
+    let mut buffer = Vec::new();
+    header.emit(&mut buffer).unwrap();
+    expected.emit(&mut buffer).unwrap();
+    assert_eq!(buffer, raw);
+}
+
+// nlmon capture from the dev VM running Linux 7.3.9. One synthetic WireGuard
+// peer was configured with 140 IPv4 /32 allowed IPs. The kernel split its
+// WG_CMD_GET_DEVICE dump into two messages: the first is full (4092 bytes on
+// wire) and the second repeats the peer public key for the final allowed IP.
+#[test]
+fn test_fragmented_dump_replies() {
+    let first = decode_capture(include_str!(
+        "../tests/fixtures/wg_dump_fragment_1.b64"
+    ));
+    let second = decode_capture(
+        "AAEAAAYABgAAAAAACAAHAAAAAAAIAAEAGAAAAAwAAgB3Z3RvZG8wAEwACIBIAACAJAAB\
+         APG3UK1S6osN2aBwrnDYdWHx9IglrskrZ4ka/Lex9uBZIAAJgBwAAIAFAAMAIAAAAAYA\
+         AQACAAAACAACAAoAAIs=",
+    );
+    assert_eq!(first.len(), 4076);
+    assert_eq!(second.len(), 116);
+
+    let first_header = GenlHeader::parse(&first).unwrap();
+    let first_message =
+        WireguardMessage::parse_with_param(&first[4..], first_header).unwrap();
+    assert_eq!(first_header.version, 1);
+    assert_eq!(first_message.cmd, WireguardCmd::GetDevice);
+    assert_device_attributes(&first_message);
+
+    let first_peer = single_peer(&first_message);
+    let first_public_key = peer_public_key(first_peer);
+    assert_eq!(first_public_key.as_bytes(), &captured_public_key());
+    assert_eq!(
+        first_peer.0[0],
+        WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+            captured_public_key()
+        ))
+    );
+    assert_eq!(
+        first_peer.0[1],
+        WireguardPeerAttribute::PresharedKey(WireguardPresharedKey::new(
+            [0; 32]
+        ))
+    );
+    assert_eq!(
+        first_peer.0[2],
+        WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
+            seconds: 0,
+            nano_seconds: 0,
+        })
+    );
+    assert_eq!(
+        first_peer.0[3],
+        WireguardPeerAttribute::PersistentKeepalive(0)
+    );
+    assert_eq!(first_peer.0[4], WireguardPeerAttribute::TxBytes(0));
+    assert_eq!(first_peer.0[5], WireguardPeerAttribute::RxBytes(0));
+    assert_eq!(first_peer.0[6], WireguardPeerAttribute::ProtocolVersion(1));
+    let first_allowed_ips = allowed_ips(first_peer);
+    assert_eq!(first_allowed_ips.len(), 139);
+    assert_ipv4_prefix(&first_allowed_ips[0], [10, 0, 0, 0], 32);
+    assert_ipv4_prefix(&first_allowed_ips[138], [10, 0, 0, 138], 32);
+
+    let second_header = GenlHeader::parse(&second).unwrap();
+    let second_message =
+        WireguardMessage::parse_with_param(&second[4..], second_header)
+            .unwrap();
+    assert_eq!(second_header.version, 1);
+    assert_eq!(second_message.cmd, WireguardCmd::GetDevice);
+    assert_device_attributes(&second_message);
+
+    let second_peer = single_peer(&second_message);
+    assert_eq!(peer_public_key(second_peer), first_public_key);
+    assert_eq!(second_peer.0.len(), 2);
+    assert_eq!(
+        second_peer.0[0],
+        WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+            captured_public_key()
+        ))
+    );
+    let second_allowed_ips = allowed_ips(second_peer);
+    assert_eq!(second_allowed_ips.len(), 1);
+    assert_ipv4_prefix(&second_allowed_ips[0], [10, 0, 0, 139], 32);
+
+    for (header, message, raw) in [
+        (first_header, first_message, first),
+        (second_header, second_message, second),
+    ] {
+        let mut buffer = Vec::new();
+        header.emit(&mut buffer).unwrap();
+        message.emit(&mut buffer).unwrap();
+        assert_eq!(buffer, raw);
+    }
+}
+
+fn decode_capture(encoded: &str) -> Vec<u8> {
+    let encoded: String = encoded.split_whitespace().collect();
+    BASE64_STANDARD.decode(encoded).unwrap()
+}
+
+fn captured_public_key() -> [u8; 32] {
+    [
+        0xf1, 0xb7, 0x50, 0xad, 0x52, 0xea, 0x8b, 0x0d, 0xd9, 0xa0, 0x70, 0xae,
+        0x70, 0xd8, 0x75, 0x61, 0xf1, 0xf4, 0x88, 0x25, 0xae, 0xc9, 0x2b, 0x67,
+        0x89, 0x1a, 0xfc, 0xb7, 0xb1, 0xf6, 0xe0, 0x59,
+    ]
+}
+
+fn assert_device_attributes(message: &WireguardMessage) {
+    assert_eq!(
+        message.attributes[..4],
+        [
+            WireguardAttribute::ListenPort(0),
+            WireguardAttribute::Fwmark(0),
+            WireguardAttribute::IfIndex(24),
+            WireguardAttribute::IfName(
+                WireguardIfName::new("wgtodo0").unwrap()
+            ),
+        ]
+    );
+}
+
+fn single_peer(message: &WireguardMessage) -> &WireguardPeer {
+    let mut peers = message.attributes.iter().filter_map(|attribute| {
+        if let WireguardAttribute::Peers(peers) = attribute {
+            Some(peers)
+        } else {
+            None
+        }
+    });
+    let peer_list = peers.next().unwrap();
+    assert!(peers.next().is_none());
+    assert_eq!(peer_list.len(), 1);
+    &peer_list[0]
+}
+
+fn peer_public_key(peer: &WireguardPeer) -> &WireguardPublicKey {
+    peer.0
+        .iter()
+        .find_map(|attribute| {
+            if let WireguardPeerAttribute::PublicKey(key) = attribute {
+                Some(key)
+            } else {
+                None
+            }
+        })
+        .unwrap()
+}
+
+fn allowed_ips(peer: &WireguardPeer) -> &[WireguardAllowedIp] {
+    peer.0
+        .iter()
+        .find_map(|attribute| {
+            if let WireguardPeerAttribute::AllowedIps(ips) = attribute {
+                Some(ips.as_slice())
+            } else {
+                None
+            }
+        })
+        .unwrap()
+}
+
+fn assert_ipv4_prefix(
+    allowed_ip: &WireguardAllowedIp,
+    address: [u8; 4],
+    prefix: u8,
+) {
+    assert_eq!(
+        allowed_ip.0,
+        [
+            WireguardAllowedIpAttr::Cidr(prefix),
+            WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
+            WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::from(address))),
+        ]
+    );
 }

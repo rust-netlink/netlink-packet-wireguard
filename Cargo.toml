@@ -3,7 +3,6 @@ name = "netlink-packet-wireguard"
 version = "0.5.1"
 authors = ["Leo <leo881003@gmail.com>", "Jake McGinty <me@jake.su>"]
 edition = "2021"
-homepage = "https://github.com/rust-netlink/netlink-packet-wireguard"
 repository = "https://github.com/rust-netlink/netlink-packet-wireguard"
 keywords = ["wireguard", "netlink", "linux"]
 license = "MIT"
@@ -11,14 +10,15 @@ readme = "README.md"
 description = "Wireguard generic netlink packet definitions"
 
 [dependencies]
-libc = "0.2.98"
-log = "0.4.14"
-netlink-packet-generic = "1.0.0-rc1"
-netlink-packet-core = "1.0.0-rc2"
+netlink-packet-generic = "1.0.0-rc3"
+netlink-packet-core = "1.0.0"
 bitflags = "2"
+zeroize = "1.9.2"
+zerocopy = { version = "0.8", features = ["derive"] }
 
 [dev-dependencies]
 base64 = "0.22.1"
 getrandom = "0.4.2"
-netlink-sys = { version = "0.9" }
+libc = "0.2.98"
+netlink-sys = { version = "1.0.0-rc2" }
 pretty_assertions = "1.4.1"

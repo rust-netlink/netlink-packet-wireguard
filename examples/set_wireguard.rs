@@ -9,18 +9,19 @@ use std::{
 };
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
+use libc::NETLINK_GENERIC;
 use netlink_packet_core::{
     Emitable, NetlinkMessage, NetlinkPayload, NLM_F_ACK, NLM_F_REQUEST,
 };
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_wireguard::{
     WireguardAddressFamily, WireguardAllowedIp, WireguardAllowedIpAttr,
-    WireguardAttribute, WireguardCmd, WireguardMessage, WireguardPeer,
-    WireguardPeerAttribute,
+    WireguardAttribute, WireguardCmd, WireguardIfName, WireguardMessage,
+    WireguardPeer, WireguardPeerAttribute, WireguardPrivateKey,
+    WireguardPublicKey,
 };
-use netlink_sys::{
-    protocols::NETLINK_GENERIC, Socket, SocketAddr as NlSocketAddr,
-};
+use netlink_sys::{Socket, SocketAddr as NlSocketAddr};
+use zeroize::Zeroize;
 
 fn main() {
     let argv: Vec<String> = args().collect();
@@ -31,7 +32,7 @@ fn main() {
 
     // The wireguard interface need to exist before executing this code.
     // This can be done with `ip link <name> type wireguard` command.
-    let name = argv[1].clone();
+    let name = WireguardIfName::new(argv[1].as_bytes()).unwrap();
     let priv_key = generate_priv_key();
     let peer_pub_key: [u8; WireguardAttribute::WG_KEY_LEN] = BASE64_STANDARD
         .decode("8bdQrVLqiw3ZoHCucNh1YfH0iCWuyStniRr8t7H24Fk=")
@@ -39,7 +40,7 @@ fn main() {
         .try_into()
         .unwrap();
 
-    let mut socket = Socket::new(NETLINK_GENERIC).unwrap();
+    let mut socket = Socket::new(NETLINK_GENERIC as isize).unwrap();
     socket.bind_auto().unwrap();
     socket.connect(&NlSocketAddr::new(0, 0)).unwrap();
 
@@ -51,7 +52,9 @@ fn main() {
         WireguardAttribute::ListenPort(51820),
         WireguardAttribute::Fwmark(0),
         WireguardAttribute::Peers(vec![WireguardPeer(vec![
-            WireguardPeerAttribute::PublicKey(peer_pub_key),
+            WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                peer_pub_key,
+            )),
             WireguardPeerAttribute::Endpoint(SocketAddr::new(
                 IpAddr::V4(Ipv4Addr::new(10, 10, 10, 1)),
                 51820,
@@ -90,17 +93,20 @@ fn main() {
     nlmsg.emit(&mut txbuf).unwrap();
     socket.send(&txbuf, 0).unwrap();
 
-    let mut rxbuf = Vec::with_capacity(8192);
-    socket.recv(&mut rxbuf, 0).unwrap();
+    let (rxbuf, _) = socket.recv_from_full().unwrap();
     let rx_packet =
         <NetlinkMessage<GenlMessage<WireguardMessage>>>::deserialize(&rxbuf)
             .unwrap();
     if let NetlinkPayload::Error(err) = rx_packet.payload {
-        eprintln!("Error: {:?}", err.to_io());
+        // The kernel acknowledges a successful set with an NLMSG_ERROR
+        // message whose error code is zero.
+        if err.code != 0 {
+            eprintln!("Error: {:?}", err.to_io());
+        }
     }
 }
 
-fn generate_priv_key() -> [u8; WireguardAttribute::WG_KEY_LEN] {
+fn generate_priv_key() -> WireguardPrivateKey {
     let mut key = [0u8; WireguardAttribute::WG_KEY_LEN];
     getrandom::fill(&mut key).unwrap();
     // modify random bytes using algorithm described
@@ -108,5 +114,7 @@ fn generate_priv_key() -> [u8; WireguardAttribute::WG_KEY_LEN] {
     key[0] &= 248;
     key[31] &= 127;
     key[31] |= 64;
-    key
+    let private_key = WireguardPrivateKey::new(key);
+    key.zeroize();
+    private_key
 }

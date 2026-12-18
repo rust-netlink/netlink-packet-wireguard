@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: MIT
 
-use std::{convert::TryInto, net::SocketAddr};
+use std::{mem::size_of, net::SocketAddr};
 
 use bitflags::bitflags;
 use netlink_packet_core::{
-    append_bytes, append_i64, append_u16, append_u32, append_u64, parse_i64,
-    parse_u16, parse_u32, parse_u64, DecodeError, DefaultNla, Emitable,
-    EncodeError, ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable,
+    append_bytes, append_u16, append_u32, append_u64, parse_u16, parse_u32,
+    parse_u64, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
+    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable,
     NLA_F_NESTED,
+};
+use zerocopy::{
+    byteorder::native_endian::I64 as NativeI64, FromBytes, Immutable,
+    IntoBytes, KnownLayout, Unaligned,
 };
 
 use super::{
     allowedip::WireguardAllowedIps,
+    key::{WireguardPresharedKey, WireguardPublicKey},
     socket_addr::{emit_socket_addr, parse_socket_addr},
 };
 use crate::WireguardAllowedIp;
@@ -54,8 +59,8 @@ impl Nla for WireguardPeer {
         NLA_F_NESTED
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.0.as_slice().emit(out)
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.0.as_slice().emit_nested(out)
     }
 }
 
@@ -67,7 +72,15 @@ impl std::ops::Deref for WireguardPeer {
     }
 }
 
-const TIMESPEC_LEN: usize = 16;
+/// `struct __kernel_timespec` from the Linux UAPI.
+#[derive(Debug, FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
+#[repr(C, packed)]
+struct TimespecBuffer {
+    seconds: NativeI64,
+    nano_seconds: NativeI64,
+}
+
+const TIMESPEC_LEN: usize = size_of::<TimespecBuffer>();
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WireguardTimeSpec {
@@ -76,9 +89,12 @@ pub struct WireguardTimeSpec {
 }
 
 impl Emitable for WireguardTimeSpec {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        append_i64(out, self.seconds);
-        append_i64(out, self.nano_seconds);
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        let raw = TimespecBuffer {
+            seconds: NativeI64::new(self.seconds),
+            nano_seconds: NativeI64::new(self.nano_seconds),
+        };
+        append_bytes(out, raw.as_bytes());
         Ok(())
     }
 }
@@ -86,24 +102,19 @@ impl Emitable for WireguardTimeSpec {
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardTimeSpec {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let data = buf.value();
-        if data.len() < TIMESPEC_LEN {
-            Err(format!(
+        let raw = TimespecBuffer::ref_from_bytes(data).map_err(|_| {
+            DecodeError::from(format!(
                 "Invalid WGPEER_A_LAST_HANDSHAKE_TIME, expecting size {}, but \
                  got {:?}",
                 TIMESPEC_LEN, data
-            )
-            .into())
-        } else {
-            Ok(Self {
-                seconds: parse_i64(&data[..8])?,
-                nano_seconds: parse_i64(&data[8..16])?,
-            })
-        }
+            ))
+        })?;
+        Ok(Self {
+            seconds: raw.seconds.get(),
+            nano_seconds: raw.nano_seconds.get(),
+        })
     }
 }
-
-const NOISE_PUBLIC_KEY_LEN: usize = 32;
-const NOISE_SYMMETRIC_KEY_LEN: usize = 32;
 
 const WGPEER_A_PUBLIC_KEY: u16 = 1;
 const WGPEER_A_PRESHARED_KEY: u16 = 2;
@@ -134,8 +145,8 @@ bitflags! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WireguardPeerAttribute {
-    PublicKey([u8; NOISE_PUBLIC_KEY_LEN]),
-    PresharedKey([u8; NOISE_SYMMETRIC_KEY_LEN]),
+    PublicKey(WireguardPublicKey),
+    PresharedKey(WireguardPresharedKey),
     Endpoint(SocketAddr),
     PersistentKeepalive(u16),
     LastHandshake(WireguardTimeSpec),
@@ -166,16 +177,17 @@ impl Nla for WireguardPeerAttribute {
         }
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.validate()?;
         match self {
-            Self::PublicKey(v) => append_bytes(out, v),
-            Self::PresharedKey(v) => append_bytes(out, v),
+            Self::PublicKey(v) => append_bytes(out, v.as_bytes()),
+            Self::PresharedKey(v) => append_bytes(out, v.as_bytes()),
             Self::Endpoint(v) => emit_socket_addr(v, out),
             Self::PersistentKeepalive(v) => append_u16(out, *v),
-            Self::LastHandshake(v) => v.emit(out)?,
+            Self::LastHandshake(v) => v.emit_nested(out)?,
             Self::RxBytes(v) => append_u64(out, *v),
             Self::TxBytes(v) => append_u64(out, *v),
-            Self::AllowedIps(v) => v.as_slice().emit(out)?,
+            Self::AllowedIps(v) => v.as_slice().emit_nested(out)?,
             Self::ProtocolVersion(v) => append_u32(out, *v),
             Self::Flags(v) => append_u32(out, v.bits()),
             Self::Other(v) => return v.emit_value(out),
@@ -184,24 +196,66 @@ impl Nla for WireguardPeerAttribute {
     }
 }
 
+impl WireguardPeerAttribute {
+    pub(crate) fn validate(&self) -> Result<(), EncodeError> {
+        match self {
+            Self::AllowedIps(ips) => {
+                for ip in ips {
+                    ip.validate()?;
+                }
+            }
+            Self::Other(nla) if is_known_peer_attr(nla.kind_bare()) => {
+                if let Self::AllowedIps(ips) = parse_raw_attr(nla)? {
+                    for ip in ips {
+                        ip.validate()?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn is_known_peer_attr(kind: u16) -> bool {
+    matches!(
+        kind,
+        WGPEER_A_PUBLIC_KEY
+            | WGPEER_A_PRESHARED_KEY
+            | WGPEER_A_FLAGS
+            | WGPEER_A_ENDPOINT
+            | WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL
+            | WGPEER_A_LAST_HANDSHAKE_TIME
+            | WGPEER_A_RX_BYTES
+            | WGPEER_A_TX_BYTES
+            | WGPEER_A_ALLOWEDIPS
+            | WGPEER_A_PROTOCOL_VERSION
+    )
+}
+
+fn parse_raw_attr(
+    nla: &DefaultNla,
+) -> Result<WireguardPeerAttribute, EncodeError> {
+    let mut raw = Vec::new();
+    nla.emit(&mut raw)?;
+    let buf = NlaBuffer::new(&raw).map_err(decode_to_encode)?;
+    WireguardPeerAttribute::parse(&buf).map_err(decode_to_encode)
+}
+
+fn decode_to_encode(err: DecodeError) -> EncodeError {
+    EncodeError::new(EncodeErrorKind::InvalidValue, err.to_string())
+}
+
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
-        Ok(match buf.kind() {
+        Ok(match buf.kind_bare() {
             WGPEER_A_PUBLIC_KEY => Self::PublicKey(
-                payload
-                    .try_into()
-                    .map_err(|e: std::array::TryFromSliceError| {
-                        DecodeError::from(e.to_string())
-                    })
+                WireguardPublicKey::try_from(payload)
                     .context("invalid WGPEER_A_PUBLIC_KEY")?,
             ),
             WGPEER_A_PRESHARED_KEY => Self::PresharedKey(
-                payload
-                    .try_into()
-                    .map_err(|e: std::array::TryFromSliceError| {
-                        DecodeError::from(e.to_string())
-                    })
+                WireguardPresharedKey::try_from(payload)
                     .context("invalid WGPEER_A_PRESHARED_KEY")?,
             ),
             WGPEER_A_ENDPOINT => Self::Endpoint(
@@ -243,5 +297,61 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
                     .context(format!("unknown NLA type {kind}"))?,
             ),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use netlink_packet_core::{Emitable, Nla, NlaBuffer, Parseable};
+
+    use super::*;
+
+    #[test]
+    fn last_handshake_uses_native_endian_struct_fields() {
+        let handshake = WireguardTimeSpec {
+            seconds: -0x0102_0304_0506_0708,
+            nano_seconds: 0x1122_3344_5566_7788,
+        };
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&handshake.seconds.to_ne_bytes());
+        payload.extend_from_slice(&handshake.nano_seconds.to_ne_bytes());
+
+        let mut raw = Vec::new();
+        DefaultNla::new(WGPEER_A_LAST_HANDSHAKE_TIME, payload)
+            .emit(&mut raw)
+            .unwrap();
+        let parsed =
+            WireguardTimeSpec::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
+        assert_eq!(parsed, handshake);
+
+        let mut emitted = Vec::new();
+        handshake.emit(&mut emitted).unwrap();
+        assert_eq!(emitted, raw[4..]);
+    }
+
+    #[test]
+    fn raw_known_peer_attributes_are_validated() {
+        for attribute in [
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ENDPOINT,
+                vec![0; 16],
+            )),
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ALLOWEDIPS | NLA_F_NESTED,
+                vec![3, 0, 0, 0],
+            )),
+        ] {
+            let mut output = vec![0xa5];
+            assert!(attribute.emit(&mut output).is_err());
+            assert_eq!(output, [0xa5]);
+        }
+
+        let mut endpoint = vec![0; 16];
+        endpoint[..2].copy_from_slice(&2u16.to_ne_bytes());
+        let valid_endpoint = WireguardPeerAttribute::Other(DefaultNla::new(
+            WGPEER_A_ENDPOINT,
+            endpoint,
+        ));
+        assert!(valid_endpoint.emit(&mut Vec::new()).is_ok());
     }
 }
