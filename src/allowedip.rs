@@ -189,8 +189,6 @@ impl From<WireguardAddressFamily> for u16 {
 
 const WGALLOWEDIP_F_REMOVE_ME: u32 = 1;
 
-// TODO: Once wireguard-tools support this flag, add unit test for using
-//       captured netlink packet.
 bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[non_exhaustive]

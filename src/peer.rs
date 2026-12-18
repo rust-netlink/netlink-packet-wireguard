@@ -299,3 +299,59 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use netlink_packet_core::{Emitable, Nla, NlaBuffer, Parseable};
+
+    use super::*;
+
+    #[test]
+    fn last_handshake_uses_native_endian_struct_fields() {
+        let handshake = WireguardTimeSpec {
+            seconds: -0x0102_0304_0506_0708,
+            nano_seconds: 0x1122_3344_5566_7788,
+        };
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&handshake.seconds.to_ne_bytes());
+        payload.extend_from_slice(&handshake.nano_seconds.to_ne_bytes());
+
+        let mut raw = Vec::new();
+        DefaultNla::new(WGPEER_A_LAST_HANDSHAKE_TIME, payload)
+            .emit(&mut raw)
+            .unwrap();
+        let parsed =
+            WireguardTimeSpec::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
+        assert_eq!(parsed, handshake);
+
+        let mut emitted = Vec::new();
+        handshake.emit(&mut emitted).unwrap();
+        assert_eq!(emitted, raw[4..]);
+    }
+
+    #[test]
+    fn raw_known_peer_attributes_are_validated() {
+        for attribute in [
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ENDPOINT,
+                vec![0; 16],
+            )),
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ALLOWEDIPS | NLA_F_NESTED,
+                vec![3, 0, 0, 0],
+            )),
+        ] {
+            let mut output = vec![0xa5];
+            assert!(attribute.emit(&mut output).is_err());
+            assert_eq!(output, [0xa5]);
+        }
+
+        let mut endpoint = vec![0; 16];
+        endpoint[..2].copy_from_slice(&2u16.to_ne_bytes());
+        let valid_endpoint = WireguardPeerAttribute::Other(DefaultNla::new(
+            WGPEER_A_ENDPOINT,
+            endpoint,
+        ));
+        assert!(valid_endpoint.emit(&mut Vec::new()).is_ok());
+    }
+}
