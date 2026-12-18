@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{convert::TryInto, mem::size_of, net::SocketAddr};
+use std::{mem::size_of, net::SocketAddr};
 
 use bitflags::bitflags;
 use netlink_packet_core::{
@@ -15,6 +15,7 @@ use zerocopy::{
 
 use super::{
     allowedip::WireguardAllowedIps,
+    key::{WireguardPresharedKey, WireguardPublicKey},
     socket_addr::{emit_socket_addr, parse_socket_addr},
 };
 use crate::WireguardAllowedIp;
@@ -114,9 +115,6 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardTimeSpec {
     }
 }
 
-const NOISE_PUBLIC_KEY_LEN: usize = 32;
-const NOISE_SYMMETRIC_KEY_LEN: usize = 32;
-
 const WGPEER_A_PUBLIC_KEY: u16 = 1;
 const WGPEER_A_PRESHARED_KEY: u16 = 2;
 const WGPEER_A_FLAGS: u16 = 3;
@@ -146,8 +144,8 @@ bitflags! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WireguardPeerAttribute {
-    PublicKey([u8; NOISE_PUBLIC_KEY_LEN]),
-    PresharedKey([u8; NOISE_SYMMETRIC_KEY_LEN]),
+    PublicKey(WireguardPublicKey),
+    PresharedKey(WireguardPresharedKey),
     Endpoint(SocketAddr),
     PersistentKeepalive(u16),
     LastHandshake(WireguardTimeSpec),
@@ -180,8 +178,8 @@ impl Nla for WireguardPeerAttribute {
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
-            Self::PublicKey(v) => append_bytes(out, v),
-            Self::PresharedKey(v) => append_bytes(out, v),
+            Self::PublicKey(v) => append_bytes(out, v.as_bytes()),
+            Self::PresharedKey(v) => append_bytes(out, v.as_bytes()),
             Self::Endpoint(v) => emit_socket_addr(v, out),
             Self::PersistentKeepalive(v) => append_u16(out, *v),
             Self::LastHandshake(v) => v.emit_nested(out)?,
@@ -201,19 +199,11 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
         let payload = buf.value();
         Ok(match buf.kind_bare() {
             WGPEER_A_PUBLIC_KEY => Self::PublicKey(
-                payload
-                    .try_into()
-                    .map_err(|e: std::array::TryFromSliceError| {
-                        DecodeError::from(e.to_string())
-                    })
+                WireguardPublicKey::try_from(payload)
                     .context("invalid WGPEER_A_PUBLIC_KEY")?,
             ),
             WGPEER_A_PRESHARED_KEY => Self::PresharedKey(
-                payload
-                    .try_into()
-                    .map_err(|e: std::array::TryFromSliceError| {
-                        DecodeError::from(e.to_string())
-                    })
+                WireguardPresharedKey::try_from(payload)
                     .context("invalid WGPEER_A_PRESHARED_KEY")?,
             ),
             WGPEER_A_ENDPOINT => Self::Endpoint(

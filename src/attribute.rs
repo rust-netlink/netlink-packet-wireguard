@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use std::convert::TryInto;
-
 use bitflags::bitflags;
 use netlink_packet_core::{
-    append_bytes, append_u16, append_u32, parse_string, parse_u16, parse_u32,
-    DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError, ErrorContext,
-    Nla, NlaBuffer, Parseable, NLA_F_NESTED,
+    append_bytes, append_u16, append_u32, parse_u16, parse_u32, DecodeError,
+    DefaultNla, EmitWriter, Emitable, EncodeError, ErrorContext, Nla,
+    NlaBuffer, Parseable, NLA_F_NESTED,
 };
 
-use super::peer::WireguardPeers;
+use super::{
+    ifname::WireguardIfName,
+    key::{WireguardPrivateKey, WireguardPublicKey, WG_KEY_LEN},
+    peer::WireguardPeers,
+};
 use crate::WireguardPeer;
-const WG_KEY_LEN: usize = 32;
 
 const WGDEVICE_A_IFINDEX: u16 = 1;
 const WGDEVICE_A_IFNAME: u16 = 2;
@@ -37,9 +38,9 @@ bitflags! {
 #[non_exhaustive]
 pub enum WireguardAttribute {
     IfIndex(u32),
-    IfName(String),
-    PrivateKey([u8; WG_KEY_LEN]),
-    PublicKey([u8; WG_KEY_LEN]),
+    IfName(WireguardIfName),
+    PrivateKey(WireguardPrivateKey),
+    PublicKey(WireguardPublicKey),
     ListenPort(u16),
     Fwmark(u32),
     Peers(Vec<WireguardPeer>),
@@ -69,12 +70,9 @@ impl Nla for WireguardAttribute {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             Self::IfIndex(v) => append_u32(out, *v),
-            Self::IfName(s) => {
-                append_bytes(out, s.as_bytes());
-                out.push(0);
-            }
-            Self::PrivateKey(v) => append_bytes(out, v),
-            Self::PublicKey(v) => append_bytes(out, v),
+            Self::IfName(v) => v.append_to(out),
+            Self::PrivateKey(v) => append_bytes(out, v.as_bytes()),
+            Self::PublicKey(v) => append_bytes(out, v.as_bytes()),
             Self::ListenPort(v) => append_u16(out, *v),
             Self::Fwmark(v) => append_u32(out, *v),
             Self::Peers(v) => v.as_slice().emit_nested(out)?,
@@ -94,23 +92,15 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAttribute {
                     .context("invalid WGDEVICE_A_IFINDEX value")?,
             ),
             WGDEVICE_A_IFNAME => Self::IfName(
-                parse_string(payload)
+                WireguardIfName::parse(payload)
                     .context("invalid WGDEVICE_A_IFNAME value")?,
             ),
             WGDEVICE_A_PRIVATE_KEY => Self::PrivateKey(
-                payload
-                    .try_into()
-                    .map_err(|e: std::array::TryFromSliceError| {
-                        DecodeError::from(e.to_string())
-                    })
+                WireguardPrivateKey::try_from(payload)
                     .context("invalid WGDEVICE_A_PRIVATE_KEY value")?,
             ),
             WGDEVICE_A_PUBLIC_KEY => Self::PublicKey(
-                payload
-                    .try_into()
-                    .map_err(|e: std::array::TryFromSliceError| {
-                        DecodeError::from(e.to_string())
-                    })
+                WireguardPublicKey::try_from(payload)
                     .context("invalid WGDEVICE_A_PUBLIC_KEY value")?,
             ),
             WGDEVICE_A_LISTEN_PORT => Self::ListenPort(

@@ -13,9 +13,10 @@ use pretty_assertions::assert_eq;
 
 use crate::{
     WireguardAddressFamily, WireguardAllowedIp, WireguardAllowedIpAttr,
-    WireguardAttribute, WireguardCmd, WireguardDeviceFlags, WireguardMessage,
-    WireguardPeer, WireguardPeerAttribute, WireguardPeerFlags,
-    WireguardTimeSpec,
+    WireguardAttribute, WireguardCmd, WireguardDeviceFlags, WireguardIfName,
+    WireguardMessage, WireguardPeer, WireguardPeerAttribute,
+    WireguardPeerFlags, WireguardPresharedKey, WireguardPrivateKey,
+    WireguardPublicKey, WireguardTimeSpec,
 };
 
 // nlmon capture of netlink packet sent by `sudo wg` command with netlink
@@ -28,7 +29,9 @@ fn test_query_request() {
 
     let expected = WireguardMessage {
         cmd: WireguardCmd::GetDevice,
-        attributes: vec![WireguardAttribute::IfName("cn".to_string())],
+        attributes: vec![WireguardAttribute::IfName(
+            WireguardIfName::new("cn").unwrap(),
+        )],
     };
 
     let header = GenlHeader::parse(&raw[..]).unwrap();
@@ -84,26 +87,28 @@ fn test_query_reply() {
             WireguardAttribute::ListenPort(32812),
             WireguardAttribute::Fwmark(0),
             WireguardAttribute::IfIndex(3),
-            WireguardAttribute::IfName("cn".to_string()),
-            WireguardAttribute::PrivateKey([
+            WireguardAttribute::IfName(WireguardIfName::new("cn").unwrap()),
+            WireguardAttribute::PrivateKey(WireguardPrivateKey::new([
                 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
                 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-            ]),
-            WireguardAttribute::PublicKey([
+            ])),
+            WireguardAttribute::PublicKey(WireguardPublicKey::new([
                 204, 175, 16, 225, 169, 215, 208, 95, 242, 189, 210, 160, 241,
                 120, 45, 151, 70, 154, 28, 247, 190, 136, 15, 104, 117, 167,
                 121, 147, 93, 29, 33, 117,
-            ]),
+            ])),
             WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey([
+                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
                     119, 220, 154, 192, 179, 240, 197, 231, 91, 184, 211, 66,
                     45, 136, 236, 146, 209, 58, 52, 35, 34, 144, 135, 130, 21,
                     81, 87, 25, 105, 222, 160, 68,
-                ]),
-                WireguardPeerAttribute::PresharedKey([
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                ]),
+                ])),
+                WireguardPeerAttribute::PresharedKey(
+                    WireguardPresharedKey::new([
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    ]),
+                ),
                 WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
                     seconds: 1769415834,
                     nano_seconds: 262671874,
@@ -170,21 +175,21 @@ fn test_setconf_against_exiting_wg() {
     let expected = WireguardMessage {
         cmd: WireguardCmd::SetDevice,
         attributes: vec![
-            WireguardAttribute::IfName("wg0".to_string()),
-            WireguardAttribute::PrivateKey([
+            WireguardAttribute::IfName(WireguardIfName::new("wg0").unwrap()),
+            WireguardAttribute::PrivateKey(WireguardPrivateKey::new([
                 8, 248, 116, 15, 194, 135, 218, 122, 28, 68, 252, 26, 115, 92,
                 236, 243, 176, 158, 51, 129, 24, 34, 8, 117, 52, 139, 136, 172,
                 117, 91, 254, 89,
-            ]),
+            ])),
             WireguardAttribute::ListenPort(55555),
             WireguardAttribute::Fwmark(0),
             WireguardAttribute::Flags(WireguardDeviceFlags::ReplacePeers),
             WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey([
+                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
                     123, 255, 50, 140, 101, 107, 13, 162, 56, 88, 22, 238, 11,
                     71, 233, 220, 91, 186, 59, 247, 121, 130, 216, 220, 153,
                     52, 115, 237, 229, 114, 180, 15,
-                ]),
+                ])),
                 WireguardPeerAttribute::Flags(
                     WireguardPeerFlags::ReplaceAllowedIps,
                 ),
