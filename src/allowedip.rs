@@ -102,16 +102,22 @@ impl WireguardAllowedIp {
             invalid_allowed_ip("missing WGALLOWEDIP_A_CIDR_MASK")
         })?;
 
-        let (matches, max_cidr) = match (family, ip) {
-            (WireguardAddressFamily::Ipv4, IpAddr::V4(_)) => (true, 32),
-            (WireguardAddressFamily::Ipv6, IpAddr::V6(_)) => (true, 128),
-            _ => (false, 0),
+        let max_cidr = match (family, ip) {
+            (WireguardAddressFamily::Ipv4, IpAddr::V4(_)) => 32,
+            (WireguardAddressFamily::Ipv6, IpAddr::V6(_)) => 128,
+            (
+                WireguardAddressFamily::Ipv4 | WireguardAddressFamily::Ipv6,
+                _,
+            ) => {
+                return Err(invalid_allowed_ip(format!(
+                    "address family {family:?} does not match address {ip}"
+                )));
+            }
+            // The kernel currently defines only AF_INET and AF_INET6. Keep
+            // unknown families lossless so packets from newer producers can
+            // still round-trip.
+            (WireguardAddressFamily::Other(_), _) => return Ok(()),
         };
-        if !matches {
-            return Err(invalid_allowed_ip(format!(
-                "address family {family:?} does not match address {ip}"
-            )));
-        }
         if cidr > max_cidr {
             return Err(invalid_allowed_ip(format!(
                 "CIDR prefix length {cidr} exceeds {max_cidr} for {ip}"
@@ -385,6 +391,25 @@ mod tests {
                 DefaultNla::new(WGALLOWEDIP_A_FAMILY, vec![0]),
             )]);
         assert!(malformed.emit(&mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn unknown_address_family_round_trips() {
+        let allowed_ip = WireguardAllowedIp(vec![
+            WireguardAllowedIpAttr::Family(WireguardAddressFamily::Other(
+                0x1234,
+            )),
+            WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::new(
+                192, 0, 2, 1,
+            ))),
+            WireguardAllowedIpAttr::Cidr(u8::MAX),
+        ]);
+        let mut raw = Vec::new();
+        allowed_ip.emit(&mut raw).unwrap();
+        assert_eq!(
+            WireguardAllowedIp::parse(&NlaBuffer::new(&raw).unwrap()).unwrap(),
+            allowed_ip
+        );
     }
 
     #[test]
