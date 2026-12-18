@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+#[path = "common/support.rs"]
 mod common;
 
 use std::{
