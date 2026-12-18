@@ -94,7 +94,11 @@ fn main() {
         <NetlinkMessage<GenlMessage<WireguardMessage>>>::deserialize(&rxbuf)
             .unwrap();
     if let NetlinkPayload::Error(err) = rx_packet.payload {
-        eprintln!("Error: {:?}", err.to_io());
+        // The kernel acknowledges a successful set with an NLMSG_ERROR
+        // message whose error code is zero.
+        if err.code != 0 {
+            eprintln!("Error: {:?}", err.to_io());
+        }
     }
 }
 
