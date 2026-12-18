@@ -6,8 +6,8 @@ use std::{
 };
 
 use netlink_packet_core::{
-    append_bytes, append_u16, append_u16_be, append_u32, parse_u16_be,
-    parse_u32, DecodeError, EmitWriter,
+    append_bytes, append_u16, append_u16_be, append_u32, append_u32_be,
+    parse_u16_be, parse_u32, parse_u32_be, DecodeError, EmitWriter,
 };
 
 pub(crate) const SOCKET_ADDR_V4_LEN: usize = 16;
@@ -22,7 +22,7 @@ fn parse_socket_addr_v6(payload: &[u8]) -> SocketAddrV6 {
     // We don't need the address family to build a SocketAddrv6
     // let address_family = parse_u16(&payload[..2]);
     let port = parse_u16_be(&payload[2..4]).unwrap();
-    let flow_info = parse_u32(&payload[4..8]).unwrap();
+    let flow_info = parse_u32_be(&payload[4..8]).unwrap();
     // We know we have exactly 16 bytes so this won't fail
     let ip_bytes = <[u8; 16]>::try_from(&payload[8..24]).unwrap();
     let ip = Ipv6Addr::from(ip_bytes);
@@ -53,7 +53,7 @@ fn emit_socket_addr_v4(addr: &SocketAddrV4, out: &mut EmitWriter<'_>) {
 fn emit_socket_addr_v6(addr: &SocketAddrV6, out: &mut EmitWriter<'_>) {
     append_u16(out, AF_INET6);
     append_u16_be(out, addr.port());
-    append_u32(out, addr.flowinfo());
+    append_u32_be(out, addr.flowinfo());
     append_bytes(out, addr.ip().octets().as_slice());
     append_u32(out, addr.scope_id());
 }
@@ -96,11 +96,22 @@ mod test {
         0x00, 0x00, 0x00, 0x00,
     ];
 
-    // fe80::e458:8ead:89bb:8e25%3:51820
+    // nlmon capture of the `WGPEER_A_ENDPOINT` sent by `wg set` for
+    // [fe80::e458:8ead:89bb:8e25%lo]:51820. `wg` leaves `sin6_flowinfo`
+    // zero.
     const SOCKADDR_IN6_BYTES_1: &[u8] = &[
-        0x0a, 0x00, 0xca, 0x6c, 0x10, 0x00, 0x00, 0x00, 0xfe, 0x80, 0x00, 0x00,
+        0x0a, 0x00, 0xca, 0x6c, 0x00, 0x00, 0x00, 0x00, 0xfe, 0x80, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0xe4, 0x58, 0x8e, 0xad, 0x89, 0xbb, 0x8e, 0x25,
-        0x03, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00,
+    ];
+
+    // nlmon capture of a `WG_CMD_GET_DEVICE` reply for an endpoint whose
+    // `sin6_flowinfo` was set to 0x01020304. The kernel declares it as
+    // `__be32`, so the captured bytes are 01 02 03 04.
+    const SOCKADDR_IN6_BYTES_2: &[u8] = &[
+        0x0a, 0x00, 0xca, 0x6c, 0x01, 0x02, 0x03, 0x04, 0xfe, 0x80, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0xe4, 0x58, 0x8e, 0xad, 0x89, 0xbb, 0x8e, 0x25,
+        0x01, 0x00, 0x00, 0x00,
     ];
 
     #[test]
@@ -126,10 +137,39 @@ mod test {
             SocketAddrV6::new(
                 Ipv6Addr::from_str("fe80::e458:8ead:89bb:8e25").unwrap(),
                 51820,
-                16,
-                3
+                0,
+                1
             )
             .into()
         );
+    }
+
+    #[test]
+    fn test_parse_socket_addr_in6_flow_info() {
+        let ipaddr = parse_socket_addr(SOCKADDR_IN6_BYTES_2).unwrap();
+        assert_eq!(
+            ipaddr,
+            SocketAddrV6::new(
+                Ipv6Addr::from_str("fe80::e458:8ead:89bb:8e25").unwrap(),
+                51820,
+                0x0102_0304,
+                1
+            )
+            .into()
+        );
+    }
+
+    #[test]
+    fn test_emit_socket_addr_in6_flow_info() {
+        let addr: SocketAddr = SocketAddrV6::new(
+            Ipv6Addr::from_str("fe80::e458:8ead:89bb:8e25").unwrap(),
+            51820,
+            0x0102_0304,
+            1,
+        )
+        .into();
+        let mut buffer = Vec::new();
+        emit_socket_addr(&addr, &mut EmitWriter::new(&mut buffer));
+        assert_eq!(buffer, SOCKADDR_IN6_BYTES_2);
     }
 }
