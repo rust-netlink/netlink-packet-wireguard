@@ -10,9 +10,8 @@ pub(crate) const WG_KEY_LEN: usize = 32;
 /// The private key of a WireGuard interface.
 ///
 /// The key is redacted in `Debug` output and wiped from memory when dropped.
-/// Copies made elsewhere, such as the array it was created from, explicit
-/// clones, or netlink buffers it was parsed from or emitted to, are not
-/// wiped.
+/// Owned clones are also wiped when dropped. Input arrays and netlink buffers
+/// copied into or out of this type are not wiped.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WireguardPrivateKey([u8; WG_KEY_LEN]);
 
@@ -99,9 +98,8 @@ impl TryFrom<&[u8]> for WireguardPublicKey {
 /// The preshared key of a WireGuard peer.
 ///
 /// The key is redacted in `Debug` output and wiped from memory when dropped.
-/// Copies made elsewhere, such as the array it was created from, explicit
-/// clones, or netlink buffers it was parsed from or emitted to, are not
-/// wiped.
+/// Owned clones are also wiped when dropped. Input arrays and netlink buffers
+/// copied into or out of this type are not wiped.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WireguardPresharedKey([u8; WG_KEY_LEN]);
 
