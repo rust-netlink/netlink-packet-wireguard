@@ -31,6 +31,6 @@ pub use self::{
     message::{WireguardCmd, WireguardMessage},
     peer::{
         WireguardPeer, WireguardPeerAttribute, WireguardPeerFlags,
-        WireguardTimeSpec,
+        WireguardProtocolVersion, WireguardTimeSpec,
     },
 };
