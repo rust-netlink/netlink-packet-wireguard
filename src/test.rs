@@ -29,12 +29,12 @@ fn test_query_request() {
         0x00, 0x01, 0x00, 0x00, 0x07, 0x00, 0x02, 0x00, 0x63, 0x6e, 0x00, 0x00,
     ];
 
-    let expected = WireguardMessage {
-        cmd: WireguardCmd::GetDevice,
-        attributes: vec![WireguardAttribute::IfName(
+    let expected = WireguardMessage::new(
+        WireguardCmd::GetDevice,
+        vec![WireguardAttribute::IfName(
             WireguardIfName::new("cn").unwrap(),
         )],
-    };
+    );
 
     let header = GenlHeader::parse(&raw[..]).unwrap();
 
@@ -83,9 +83,9 @@ fn test_query_reply() {
         0x02, 0x00, 0x00, 0x00, 0x08, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
 
-    let expected = WireguardMessage {
-        cmd: WireguardCmd::GetDevice,
-        attributes: vec![
+    let expected = WireguardMessage::new(
+        WireguardCmd::GetDevice,
+        vec![
             WireguardAttribute::ListenPort(32812),
             WireguardAttribute::Fwmark(0),
             WireguardAttribute::IfIndex(3),
@@ -145,7 +145,7 @@ fn test_query_reply() {
                 ],
             )]),
         ],
-    };
+    );
 
     let header = GenlHeader::parse(&raw[..]).unwrap();
 
@@ -282,9 +282,9 @@ fn test_setconf_against_exiting_wg() {
         0x80, 0x00, 0x00, 0x00,
     ];
 
-    let expected = WireguardMessage {
-        cmd: WireguardCmd::SetDevice,
-        attributes: vec![
+    let expected = WireguardMessage::new(
+        WireguardCmd::SetDevice,
+        vec![
             WireguardAttribute::IfName(WireguardIfName::new("wg0").unwrap()),
             WireguardAttribute::PrivateKey(WireguardPrivateKey::new([
                 8, 248, 116, 15, 194, 135, 218, 122, 28, 68, 252, 26, 115, 92,
@@ -337,7 +337,7 @@ fn test_setconf_against_exiting_wg() {
                 ],
             )]),
         ],
-    };
+    );
 
     let header = GenlHeader::parse(&raw[..]).unwrap();
 
@@ -378,9 +378,9 @@ fn test_allowedip_remove_flag_capture() {
         "AQEAAAwAAgB3Z3RvZG8wAFQACIBQAACAJAABAPG3UK1S6osN2aBwrnDYdWHx9Iglrskr\
          Z4ka/Lex9uBZKAAJgCQAAIAGAAEAAgAAAAgAAgDAAAIBBQADACAAAAAIAAQAAQAAAA==",
     );
-    let expected = WireguardMessage {
-        cmd: WireguardCmd::SetDevice,
-        attributes: vec![
+    let expected = WireguardMessage::new(
+        WireguardCmd::SetDevice,
+        vec![
             WireguardAttribute::IfName(
                 WireguardIfName::new("wgtodo0").unwrap(),
             ),
@@ -415,7 +415,7 @@ fn test_allowedip_remove_flag_capture() {
                 ],
             )]),
         ],
-    };
+    );
     let header = GenlHeader::parse(&raw).unwrap();
 
     assert_eq!(

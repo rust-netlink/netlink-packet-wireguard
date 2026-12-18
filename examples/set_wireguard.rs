@@ -94,11 +94,9 @@ fn main() {
         )]),
     ];
 
-    let mut genlmsg: GenlMessage<WireguardMessage> =
-        GenlMessage::from_payload(WireguardMessage {
-            cmd: WireguardCmd::SetDevice,
-            attributes,
-        });
+    let mut genlmsg: GenlMessage<WireguardMessage> = GenlMessage::from_payload(
+        WireguardMessage::new(WireguardCmd::SetDevice, attributes),
+    );
     genlmsg.set_resolved_family_id(family_id);
     let mut nlmsg = NetlinkMessage::from(genlmsg);
     nlmsg.header.flags = NLM_F_REQUEST | NLM_F_ACK;
