@@ -39,10 +39,19 @@ impl From<u8> for WireguardCmd {
     }
 }
 
+/// A WireGuard generic netlink message: the command and its attributes.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WireguardMessage {
     pub cmd: WireguardCmd,
     pub attributes: Vec<WireguardAttribute>,
+}
+
+impl WireguardMessage {
+    /// Create a WireGuard message with the given command and attributes.
+    pub fn new(cmd: WireguardCmd, attributes: Vec<WireguardAttribute>) -> Self {
+        Self { cmd, attributes }
+    }
 }
 
 impl GenlFamily for WireguardMessage {
@@ -133,33 +142,30 @@ mod tests {
     #[test]
     fn set_device_requires_exactly_one_interface_attribute() {
         let invalid_messages = [
-            WireguardMessage {
-                cmd: WireguardCmd::SetDevice,
-                attributes: vec![],
-            },
-            WireguardMessage {
-                cmd: WireguardCmd::Other(WG_CMD_SET_DEVICE),
-                attributes: vec![],
-            },
-            WireguardMessage {
-                cmd: WireguardCmd::SetDevice,
-                attributes: vec![
+            WireguardMessage::new(WireguardCmd::SetDevice, vec![]),
+            WireguardMessage::new(
+                WireguardCmd::Other(WG_CMD_SET_DEVICE),
+                vec![],
+            ),
+            WireguardMessage::new(
+                WireguardCmd::SetDevice,
+                vec![
                     WireguardAttribute::IfIndex(1),
                     WireguardAttribute::IfName(
                         WireguardIfName::new("wg0").unwrap(),
                     ),
                 ],
-            },
-            WireguardMessage {
-                cmd: WireguardCmd::SetDevice,
-                attributes: vec![
+            ),
+            WireguardMessage::new(
+                WireguardCmd::SetDevice,
+                vec![
                     WireguardAttribute::IfIndex(1),
                     WireguardAttribute::Other(DefaultNla::new(
                         2,
                         b"wg0\0".to_vec(),
                     )),
                 ],
-            },
+            ),
         ];
         for message in invalid_messages {
             let mut output = vec![0xa5];
@@ -171,10 +177,10 @@ mod tests {
             WireguardAttribute::IfIndex(1),
             WireguardAttribute::IfName(WireguardIfName::new("wg0").unwrap()),
         ] {
-            assert!(WireguardMessage {
-                cmd: WireguardCmd::SetDevice,
-                attributes: vec![attribute],
-            }
+            assert!(WireguardMessage::new(
+                WireguardCmd::SetDevice,
+                vec![attribute]
+            )
             .emit(&mut Vec::new())
             .is_ok());
         }
@@ -191,12 +197,9 @@ mod tests {
                 ),
             ],
         ] {
-            assert!(WireguardMessage {
-                cmd: WireguardCmd::GetDevice,
-                attributes,
-            }
-            .emit(&mut Vec::new())
-            .is_ok());
+            assert!(WireguardMessage::new(WireguardCmd::GetDevice, attributes)
+                .emit(&mut Vec::new())
+                .is_ok());
         }
     }
 }

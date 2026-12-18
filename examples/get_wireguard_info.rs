@@ -33,10 +33,10 @@ fn main() -> ExitCode {
     let ifname = WireguardIfName::new(argv[1].as_bytes()).unwrap();
 
     let mut genlmsg: GenlMessage<WireguardMessage> =
-        GenlMessage::from_payload(WireguardMessage {
-            cmd: WireguardCmd::GetDevice,
-            attributes: vec![WireguardAttribute::IfName(ifname)],
-        });
+        GenlMessage::from_payload(WireguardMessage::new(
+            WireguardCmd::GetDevice,
+            vec![WireguardAttribute::IfName(ifname)],
+        ));
     genlmsg.set_resolved_family_id(family_id);
     let mut nlmsg = NetlinkMessage::from(genlmsg);
     nlmsg.header.flags = NLM_F_REQUEST | NLM_F_DUMP;

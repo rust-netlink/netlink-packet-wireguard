@@ -1,20 +1,5 @@
 # TODO
 
-## Downstream integration
-
-- [ ] Migrate `nl-wireguard` to the typed key, interface-name,
-  protocol-version, and indexed peer/allowed-IP APIs. Its examples and tests
-  still use the previous raw-array and tuple structs.
-
-## Public API decisions
-
-- [ ] Decide whether to rename `WireguardAllowedIpAttr` to
-  `WireguardAllowedIpAttribute` for consistency with the other attribute
-  enums, or preserve the older abbreviated name for compatibility.
-- [ ] Decide whether to mark `WireguardMessage` and `WireguardTimeSpec`
-  `#[non_exhaustive]`, following `netlink-packet-route`. This would require a
-  constructor or `Default` path for external struct construction.
-
 ## Validation and lossless parsing
 
 - [ ] Preserve future allowed-IP payloads whose address is not 4 or 16 bytes.

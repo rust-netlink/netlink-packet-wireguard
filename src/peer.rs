@@ -79,9 +79,16 @@ struct TimespecBuffer {
 
 const TIMESPEC_LEN: usize = size_of::<TimespecBuffer>();
 
+/// A timestamp in the ABI-fixed `struct __kernel_timespec` format.
+///
+/// The kernel encodes `WGPEER_A_LAST_HANDSHAKE_TIME` as exactly this
+/// two-field struct. Any additional time-related data would need a new
+/// netlink attribute rather than another field here.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WireguardTimeSpec {
+    /// Seconds since the UNIX epoch.
     pub seconds: i64,
+    /// Nanoseconds after the second began.
     pub nano_seconds: i64,
 }
 
