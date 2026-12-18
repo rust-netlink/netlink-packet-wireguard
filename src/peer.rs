@@ -132,13 +132,16 @@ const WGPEER_F_REPLACE_ALLOWEDIPS: u32 = 2;
 const WGPEER_F_UPDATE_ONLY: u32 = 4;
 
 bitflags! {
+    /// Flags of a WireGuard peer operation.
+    ///
+    /// `all()` contains only flags defined by the kernel. Unknown bits are
+    /// retained when parsing.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct WireguardPeerFlags: u32 {
         const RemoveMe = WGPEER_F_REMOVE_ME;
         const ReplaceAllowedIps = WGPEER_F_REPLACE_ALLOWEDIPS;
         const UpdateOnly = WGPEER_F_UPDATE_ONLY;
-        const _ = !0;
     }
 }
 
@@ -353,5 +356,19 @@ mod tests {
             endpoint,
         ));
         assert!(valid_endpoint.emit(&mut Vec::new()).is_ok());
+    }
+
+    #[test]
+    fn all_peer_flags_are_known_bits() {
+        assert_eq!(
+            WireguardPeerFlags::all().bits(),
+            WGPEER_F_REMOVE_ME
+                | WGPEER_F_REPLACE_ALLOWEDIPS
+                | WGPEER_F_UPDATE_ONLY
+        );
+        assert_eq!(
+            WireguardPeerFlags::from_bits_retain(1 << 31).bits(),
+            1 << 31
+        );
     }
 }
