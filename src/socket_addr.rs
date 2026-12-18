@@ -231,3 +231,41 @@ mod test {
         assert_eq!(buffer, SOCKADDR_IN6_BYTES_2);
     }
 }
+
+#[cfg(test)]
+mod endian_tests {
+    use super::*;
+
+    #[test]
+    fn socket_addresses_use_uapi_field_byte_orders() {
+        let ipv4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 0x1234);
+        let mut ipv4_bytes = Vec::new();
+        ipv4_bytes.extend_from_slice(&AF_INET.to_ne_bytes());
+        ipv4_bytes.extend_from_slice(&ipv4.port().to_be_bytes());
+        ipv4_bytes.extend_from_slice(&ipv4.ip().octets());
+        ipv4_bytes.extend_from_slice(&[0; 8]);
+        let ipv4_addr: SocketAddr = ipv4.into();
+        assert_eq!(parse_socket_addr(&ipv4_bytes).unwrap(), ipv4_addr);
+        let mut emitted = Vec::new();
+        emit_socket_addr(&ipv4_addr, &mut EmitWriter::new(&mut emitted));
+        assert_eq!(emitted, ipv4_bytes);
+
+        let ipv6 = SocketAddrV6::new(
+            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1),
+            0x1234,
+            0x0102_0304,
+            0x0506_0708,
+        );
+        let mut ipv6_bytes = Vec::new();
+        ipv6_bytes.extend_from_slice(&AF_INET6.to_ne_bytes());
+        ipv6_bytes.extend_from_slice(&ipv6.port().to_be_bytes());
+        ipv6_bytes.extend_from_slice(&ipv6.flowinfo().to_be_bytes());
+        ipv6_bytes.extend_from_slice(&ipv6.ip().octets());
+        ipv6_bytes.extend_from_slice(&ipv6.scope_id().to_ne_bytes());
+        let ipv6_addr: SocketAddr = ipv6.into();
+        assert_eq!(parse_socket_addr(&ipv6_bytes).unwrap(), ipv6_addr);
+        let mut emitted = Vec::new();
+        emit_socket_addr(&ipv6_addr, &mut EmitWriter::new(&mut emitted));
+        assert_eq!(emitted, ipv6_bytes);
+    }
+}
