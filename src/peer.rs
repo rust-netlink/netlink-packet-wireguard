@@ -6,8 +6,7 @@ use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, append_u64, parse_u16, parse_u32,
     parse_u64, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
-    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable,
-    NLA_F_NESTED,
+    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, Parseable,
 };
 use zerocopy::{
     byteorder::native_endian::I64 as NativeI64, FromBytes, Immutable,
@@ -15,60 +14,58 @@ use zerocopy::{
 };
 
 use super::{
-    allowedip::WireguardAllowedIps,
     key::{WireguardPresharedKey, WireguardPublicKey},
     socket_addr::{emit_socket_addr, parse_socket_addr},
 };
-use crate::WireguardAllowedIp;
-pub(crate) struct WireguardPeers(pub(crate) Vec<WireguardPeer>);
+use crate::{nla::check_nla_index, WireguardAllowedIp};
 
-impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeers {
-    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
-        let mut ret = Vec::new();
-        for nla in NlasIterator::new(buf.value())? {
-            ret.push(WireguardPeer::parse(&nla)?);
-        }
-        Ok(Self(ret))
-    }
+/// One entry in the `WGDEVICE_A_PEERS` indexed array.
+///
+/// `index` is used as the nested attribute type. The kernel currently emits
+/// zero on `GET_DEVICE` and ignores it on `SET_DEVICE`; non-zero values are
+/// still preserved for lossless round trips.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WireguardPeer {
+    /// Nested attribute type for this peer.
+    ///
+    /// Must not exceed `NLA_TYPE_MASK` (`0x3fff`); emission fails otherwise.
+    pub index: u16,
+    /// Attributes describing this peer.
+    pub attributes: Vec<WireguardPeerAttribute>,
 }
 
-impl std::ops::Deref for WireguardPeers {
-    type Target = Vec<WireguardPeer>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl WireguardPeer {
+    /// Create an indexed peer entry.
+    pub fn new(index: u16, attributes: Vec<WireguardPeerAttribute>) -> Self {
+        Self { index, attributes }
     }
 }
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WireguardPeer(pub Vec<WireguardPeerAttribute>);
 
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeer {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
-        let mut ret = Vec::new();
-        for nla in NlasIterator::new(buf.value())? {
-            ret.push(WireguardPeerAttribute::parse(&nla)?);
-        }
-        Ok(Self(ret))
+        Ok(Self {
+            index: buf.kind_bare(),
+            attributes: Vec::<WireguardPeerAttribute>::parse(buf)?,
+        })
     }
 }
 
 impl Nla for WireguardPeer {
     fn kind(&self) -> u16 {
-        // linux kernel always set it to 0
-        NLA_F_NESTED
+        self.index
+    }
+
+    fn is_nested(&self) -> bool {
+        true
     }
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        self.0.as_slice().emit_nested(out)
-    }
-}
-
-impl std::ops::Deref for WireguardPeer {
-    type Target = Vec<WireguardPeerAttribute>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+        check_nla_index(self.index, "WireguardPeer")?;
+        for attribute in &self.attributes {
+            attribute.validate()?;
+        }
+        self.attributes.as_slice().emit_nested(out)
     }
 }
 
@@ -212,10 +209,18 @@ impl Nla for WireguardPeerAttribute {
             Self::LastHandshake(_) => WGPEER_A_LAST_HANDSHAKE_TIME,
             Self::RxBytes(_) => WGPEER_A_RX_BYTES,
             Self::TxBytes(_) => WGPEER_A_TX_BYTES,
-            Self::AllowedIps(_) => WGPEER_A_ALLOWEDIPS | NLA_F_NESTED,
+            Self::AllowedIps(_) => WGPEER_A_ALLOWEDIPS,
             Self::ProtocolVersion(_) => WGPEER_A_PROTOCOL_VERSION,
             Self::Flags(_) => WGPEER_A_FLAGS,
             Self::Other(v) => v.kind(),
+        }
+    }
+
+    fn is_nested(&self) -> bool {
+        match self {
+            Self::AllowedIps(_) => true,
+            Self::Other(attr) => attr.is_nested(),
+            _ => false,
         }
     }
 
@@ -322,7 +327,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
                     .context("invalid WGPEER_A_TX_BYTES value")?,
             ),
             WGPEER_A_ALLOWEDIPS => {
-                Self::AllowedIps(WireguardAllowedIps::parse(buf)?.0)
+                Self::AllowedIps(Vec::<WireguardAllowedIp>::parse(buf)?)
             }
             WGPEER_A_PROTOCOL_VERSION => Self::ProtocolVersion(
                 parse_u32(payload)
@@ -345,7 +350,9 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
 
 #[cfg(test)]
 mod tests {
-    use netlink_packet_core::{Emitable, Nla, NlaBuffer, Parseable};
+    use netlink_packet_core::{
+        Emitable, Nla, NlaBuffer, Parseable, NLA_F_NESTED, NLA_TYPE_MASK,
+    };
 
     use super::*;
 
@@ -429,5 +436,41 @@ mod tests {
             WireguardPeerFlags::from_bits_retain(1 << 31).bits(),
             1 << 31
         );
+    }
+
+    #[test]
+    fn nested_entry_index_round_trips() {
+        let mut value = Vec::new();
+        WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([0; 32]))
+            .emit(&mut value)
+            .unwrap();
+
+        let mut raw = Vec::new();
+        DefaultNla::new(5 | NLA_F_NESTED, value)
+            .emit(&mut raw)
+            .unwrap();
+        let parsed =
+            WireguardPeer::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
+        assert_eq!(parsed.index, 5);
+        let mut emitted = Vec::new();
+        parsed.emit(&mut emitted).unwrap();
+        assert_eq!(emitted, raw);
+    }
+
+    #[test]
+    fn nested_entry_index_limit_is_enforced() {
+        let valid = WireguardPeer::new(NLA_TYPE_MASK, Vec::new());
+        let mut raw = Vec::new();
+        valid.emit(&mut raw).unwrap();
+        assert_eq!(
+            u16::from_ne_bytes([raw[2], raw[3]]),
+            NLA_TYPE_MASK | NLA_F_NESTED
+        );
+
+        let invalid = WireguardPeer::new(NLA_TYPE_MASK + 1, Vec::new());
+        let mut output = vec![0xa5];
+        let error = invalid.emit(&mut output).unwrap_err();
+        assert_eq!(error.kind(), EncodeErrorKind::InvalidValue);
+        assert_eq!(output, [0xa5]);
     }
 }

@@ -51,33 +51,46 @@ fn main() {
         WireguardAttribute::PrivateKey(priv_key),
         WireguardAttribute::ListenPort(51820),
         WireguardAttribute::Fwmark(0),
-        WireguardAttribute::Peers(vec![WireguardPeer(vec![
-            WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
-                peer_pub_key,
-            )),
-            WireguardPeerAttribute::Endpoint(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::new(10, 10, 10, 1)),
-                51820,
-            )),
-            WireguardPeerAttribute::AllowedIps(vec![
-                WireguardAllowedIp(vec![
-                    // ipv4 0.0.0.0/0
-                    WireguardAllowedIpAttr::Family(
-                        WireguardAddressFamily::Ipv4,
+        WireguardAttribute::Peers(vec![WireguardPeer::new(
+            0,
+            vec![
+                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                    peer_pub_key,
+                )),
+                WireguardPeerAttribute::Endpoint(SocketAddr::new(
+                    IpAddr::V4(Ipv4Addr::new(10, 10, 10, 1)),
+                    51820,
+                )),
+                WireguardPeerAttribute::AllowedIps(vec![
+                    WireguardAllowedIp::new(
+                        0,
+                        vec![
+                            // ipv4 0.0.0.0/0
+                            WireguardAllowedIpAttr::Family(
+                                WireguardAddressFamily::Ipv4,
+                            ),
+                            WireguardAllowedIpAttr::IpAddr(
+                                "0.0.0.0".parse().unwrap(),
+                            ),
+                            WireguardAllowedIpAttr::Cidr(0),
+                        ],
                     ),
-                    WireguardAllowedIpAttr::IpAddr("0.0.0.0".parse().unwrap()),
-                    WireguardAllowedIpAttr::Cidr(0),
-                ]),
-                WireguardAllowedIp(vec![
-                    // ipv6 ::/0
-                    WireguardAllowedIpAttr::Family(
-                        WireguardAddressFamily::Ipv6,
+                    WireguardAllowedIp::new(
+                        0,
+                        vec![
+                            // ipv6 ::/0
+                            WireguardAllowedIpAttr::Family(
+                                WireguardAddressFamily::Ipv6,
+                            ),
+                            WireguardAllowedIpAttr::IpAddr(
+                                "::".parse().unwrap(),
+                            ),
+                            WireguardAllowedIpAttr::Cidr(0),
+                        ],
                     ),
-                    WireguardAllowedIpAttr::IpAddr("::".parse().unwrap()),
-                    WireguardAllowedIpAttr::Cidr(0),
                 ]),
-            ]),
-        ])]),
+            ],
+        )]),
     ];
 
     let mut genlmsg: GenlMessage<WireguardMessage> =

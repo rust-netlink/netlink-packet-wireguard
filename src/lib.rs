@@ -12,6 +12,7 @@ mod attribute;
 mod ifname;
 mod key;
 mod message;
+mod nla;
 mod peer;
 mod socket_addr;
 

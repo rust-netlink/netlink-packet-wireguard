@@ -99,43 +99,51 @@ fn test_query_reply() {
                 120, 45, 151, 70, 154, 28, 247, 190, 136, 15, 104, 117, 167,
                 121, 147, 93, 29, 33, 117,
             ])),
-            WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
-                    119, 220, 154, 192, 179, 240, 197, 231, 91, 184, 211, 66,
-                    45, 136, 236, 146, 209, 58, 52, 35, 34, 144, 135, 130, 21,
-                    81, 87, 25, 105, 222, 160, 68,
-                ])),
-                WireguardPeerAttribute::PresharedKey(
-                    WireguardPresharedKey::new([
-                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    ]),
-                ),
-                WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
-                    seconds: 1769415834,
-                    nano_seconds: 262671874,
-                }),
-                WireguardPeerAttribute::PersistentKeepalive(25),
-                WireguardPeerAttribute::TxBytes(1917056),
-                WireguardPeerAttribute::RxBytes(30426264),
-                WireguardPeerAttribute::ProtocolVersion(
-                    WireguardProtocolVersion::V1,
-                ),
-                WireguardPeerAttribute::Endpoint(
-                    std::net::SocketAddr::from_str("1.1.1.1:1111").unwrap(),
-                ),
-                WireguardPeerAttribute::AllowedIps(vec![WireguardAllowedIp(
-                    vec![
-                        WireguardAllowedIpAttr::Cidr(0),
-                        WireguardAllowedIpAttr::Family(
-                            WireguardAddressFamily::Ipv4,
+            WireguardAttribute::Peers(vec![WireguardPeer::new(
+                0,
+                vec![
+                    WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                        [
+                            119, 220, 154, 192, 179, 240, 197, 231, 91, 184,
+                            211, 66, 45, 136, 236, 146, 209, 58, 52, 35, 34,
+                            144, 135, 130, 21, 81, 87, 25, 105, 222, 160, 68,
+                        ],
+                    )),
+                    WireguardPeerAttribute::PresharedKey(
+                        WireguardPresharedKey::new([
+                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        ]),
+                    ),
+                    WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
+                        seconds: 1769415834,
+                        nano_seconds: 262671874,
+                    }),
+                    WireguardPeerAttribute::PersistentKeepalive(25),
+                    WireguardPeerAttribute::TxBytes(1917056),
+                    WireguardPeerAttribute::RxBytes(30426264),
+                    WireguardPeerAttribute::ProtocolVersion(
+                        WireguardProtocolVersion::V1,
+                    ),
+                    WireguardPeerAttribute::Endpoint(
+                        std::net::SocketAddr::from_str("1.1.1.1:1111").unwrap(),
+                    ),
+                    WireguardPeerAttribute::AllowedIps(vec![
+                        WireguardAllowedIp::new(
+                            0,
+                            vec![
+                                WireguardAllowedIpAttr::Cidr(0),
+                                WireguardAllowedIpAttr::Family(
+                                    WireguardAddressFamily::Ipv4,
+                                ),
+                                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(
+                                    Ipv4Addr::UNSPECIFIED,
+                                )),
+                            ],
                         ),
-                        WireguardAllowedIpAttr::IpAddr(IpAddr::V4(
-                            Ipv4Addr::UNSPECIFIED,
-                        )),
-                    ],
-                )]),
-            ])]),
+                    ]),
+                ],
+            )]),
         ],
     };
 
@@ -184,6 +192,7 @@ fn test_dev_query_reply_with_typed_fields() {
     );
 
     let peer = single_peer(&message);
+    assert_eq!(peer.index, 0);
     let peer_public_key = [
         0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c,
         0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
@@ -195,40 +204,45 @@ fn test_dev_query_reply_with_typed_fields() {
         0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60,
     ];
     assert_eq!(
-        peer.0[0],
+        peer.attributes[0],
         WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
             peer_public_key
         ))
     );
     assert_eq!(
-        peer.0[1],
+        peer.attributes[1],
         WireguardPeerAttribute::PresharedKey(WireguardPresharedKey::new(
             preshared_key
         ))
     );
     assert_eq!(
-        peer.0[2],
+        peer.attributes[2],
         WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
             seconds: 0,
             nano_seconds: 0,
         })
     );
-    assert_eq!(peer.0[3], WireguardPeerAttribute::PersistentKeepalive(25));
-    assert_eq!(peer.0[4], WireguardPeerAttribute::TxBytes(0));
-    assert_eq!(peer.0[5], WireguardPeerAttribute::RxBytes(0));
     assert_eq!(
-        peer.0[6],
+        peer.attributes[3],
+        WireguardPeerAttribute::PersistentKeepalive(25)
+    );
+    assert_eq!(peer.attributes[4], WireguardPeerAttribute::TxBytes(0));
+    assert_eq!(peer.attributes[5], WireguardPeerAttribute::RxBytes(0));
+    assert_eq!(
+        peer.attributes[6],
         WireguardPeerAttribute::ProtocolVersion(WireguardProtocolVersion::V1)
     );
     assert_eq!(
-        peer.0[7],
+        peer.attributes[7],
         WireguardPeerAttribute::Endpoint("192.0.2.1:51820".parse().unwrap())
     );
 
     let ips = allowed_ips(peer);
+    assert_eq!(ips[0].index, 0);
+    assert_eq!(ips[1].index, 0);
     assert_ipv4_prefix(&ips[0], [192, 0, 2, 0], 24);
     assert_eq!(
-        ips[1].0,
+        ips[1].attributes,
         [
             WireguardAllowedIpAttr::Cidr(64),
             WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv6),
@@ -280,36 +294,48 @@ fn test_setconf_against_exiting_wg() {
             WireguardAttribute::ListenPort(55555),
             WireguardAttribute::Fwmark(0),
             WireguardAttribute::Flags(WireguardDeviceFlags::ReplacePeers),
-            WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
-                    123, 255, 50, 140, 101, 107, 13, 162, 56, 88, 22, 238, 11,
-                    71, 233, 220, 91, 186, 59, 247, 121, 130, 216, 220, 153,
-                    52, 115, 237, 229, 114, 180, 15,
-                ])),
-                WireguardPeerAttribute::Flags(
-                    WireguardPeerFlags::ReplaceAllowedIps,
-                ),
-                WireguardPeerAttribute::AllowedIps(vec![
-                    WireguardAllowedIp(vec![
-                        WireguardAllowedIpAttr::Family(
-                            WireguardAddressFamily::Ipv4,
+            WireguardAttribute::Peers(vec![WireguardPeer::new(
+                0,
+                vec![
+                    WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                        [
+                            123, 255, 50, 140, 101, 107, 13, 162, 56, 88, 22,
+                            238, 11, 71, 233, 220, 91, 186, 59, 247, 121, 130,
+                            216, 220, 153, 52, 115, 237, 229, 114, 180, 15,
+                        ],
+                    )),
+                    WireguardPeerAttribute::Flags(
+                        WireguardPeerFlags::ReplaceAllowedIps,
+                    ),
+                    WireguardPeerAttribute::AllowedIps(vec![
+                        WireguardAllowedIp::new(
+                            0,
+                            vec![
+                                WireguardAllowedIpAttr::Family(
+                                    WireguardAddressFamily::Ipv4,
+                                ),
+                                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(
+                                    Ipv4Addr::new(192, 0, 2, 2),
+                                )),
+                                WireguardAllowedIpAttr::Cidr(32),
+                            ],
                         ),
-                        WireguardAllowedIpAttr::IpAddr(IpAddr::V4(
-                            Ipv4Addr::new(192, 0, 2, 2),
-                        )),
-                        WireguardAllowedIpAttr::Cidr(32),
-                    ]),
-                    WireguardAllowedIp(vec![
-                        WireguardAllowedIpAttr::Family(
-                            WireguardAddressFamily::Ipv6,
+                        WireguardAllowedIp::new(
+                            0,
+                            vec![
+                                WireguardAllowedIpAttr::Family(
+                                    WireguardAddressFamily::Ipv6,
+                                ),
+                                WireguardAllowedIpAttr::IpAddr(IpAddr::V6(
+                                    Ipv6Addr::from_str("2001:db8:1::2")
+                                        .unwrap(),
+                                )),
+                                WireguardAllowedIpAttr::Cidr(128),
+                            ],
                         ),
-                        WireguardAllowedIpAttr::IpAddr(IpAddr::V6(
-                            Ipv6Addr::from_str("2001:db8:1::2").unwrap(),
-                        )),
-                        WireguardAllowedIpAttr::Cidr(128),
                     ]),
-                ]),
-            ])]),
+                ],
+            )]),
         ],
     };
 
@@ -358,28 +384,36 @@ fn test_allowedip_remove_flag_capture() {
             WireguardAttribute::IfName(
                 WireguardIfName::new("wgtodo0").unwrap(),
             ),
-            WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
-                    0xf1, 0xb7, 0x50, 0xad, 0x52, 0xea, 0x8b, 0x0d, 0xd9, 0xa0,
-                    0x70, 0xae, 0x70, 0xd8, 0x75, 0x61, 0xf1, 0xf4, 0x88, 0x25,
-                    0xae, 0xc9, 0x2b, 0x67, 0x89, 0x1a, 0xfc, 0xb7, 0xb1, 0xf6,
-                    0xe0, 0x59,
-                ])),
-                WireguardPeerAttribute::AllowedIps(vec![WireguardAllowedIp(
-                    vec![
-                        WireguardAllowedIpAttr::Family(
-                            WireguardAddressFamily::Ipv4,
+            WireguardAttribute::Peers(vec![WireguardPeer::new(
+                0,
+                vec![
+                    WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                        [
+                            0xf1, 0xb7, 0x50, 0xad, 0x52, 0xea, 0x8b, 0x0d,
+                            0xd9, 0xa0, 0x70, 0xae, 0x70, 0xd8, 0x75, 0x61,
+                            0xf1, 0xf4, 0x88, 0x25, 0xae, 0xc9, 0x2b, 0x67,
+                            0x89, 0x1a, 0xfc, 0xb7, 0xb1, 0xf6, 0xe0, 0x59,
+                        ],
+                    )),
+                    WireguardPeerAttribute::AllowedIps(vec![
+                        WireguardAllowedIp::new(
+                            0,
+                            vec![
+                                WireguardAllowedIpAttr::Family(
+                                    WireguardAddressFamily::Ipv4,
+                                ),
+                                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(
+                                    Ipv4Addr::new(192, 0, 2, 1),
+                                )),
+                                WireguardAllowedIpAttr::Cidr(32),
+                                WireguardAllowedIpAttr::Flags(
+                                    WireguardAllowedIpFlags::RemoveMe,
+                                ),
+                            ],
                         ),
-                        WireguardAllowedIpAttr::IpAddr(IpAddr::V4(
-                            Ipv4Addr::new(192, 0, 2, 1),
-                        )),
-                        WireguardAllowedIpAttr::Cidr(32),
-                        WireguardAllowedIpAttr::Flags(
-                            WireguardAllowedIpFlags::RemoveMe,
-                        ),
-                    ],
-                )]),
-            ])]),
+                    ]),
+                ],
+            )]),
         ],
     };
     let header = GenlHeader::parse(&raw).unwrap();
@@ -430,32 +464,32 @@ fn test_fragmented_dump_replies() {
     let first_public_key = peer_public_key(first_peer);
     assert_eq!(first_public_key.as_bytes(), &captured_public_key());
     assert_eq!(
-        first_peer.0[0],
+        first_peer.attributes[0],
         WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
             captured_public_key()
         ))
     );
     assert_eq!(
-        first_peer.0[1],
+        first_peer.attributes[1],
         WireguardPeerAttribute::PresharedKey(WireguardPresharedKey::new(
             [0; 32]
         ))
     );
     assert_eq!(
-        first_peer.0[2],
+        first_peer.attributes[2],
         WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
             seconds: 0,
             nano_seconds: 0,
         })
     );
     assert_eq!(
-        first_peer.0[3],
+        first_peer.attributes[3],
         WireguardPeerAttribute::PersistentKeepalive(0)
     );
-    assert_eq!(first_peer.0[4], WireguardPeerAttribute::TxBytes(0));
-    assert_eq!(first_peer.0[5], WireguardPeerAttribute::RxBytes(0));
+    assert_eq!(first_peer.attributes[4], WireguardPeerAttribute::TxBytes(0));
+    assert_eq!(first_peer.attributes[5], WireguardPeerAttribute::RxBytes(0));
     assert_eq!(
-        first_peer.0[6],
+        first_peer.attributes[6],
         WireguardPeerAttribute::ProtocolVersion(WireguardProtocolVersion::V1)
     );
     let first_allowed_ips = allowed_ips(first_peer);
@@ -473,9 +507,9 @@ fn test_fragmented_dump_replies() {
 
     let second_peer = single_peer(&second_message);
     assert_eq!(peer_public_key(second_peer), first_public_key);
-    assert_eq!(second_peer.0.len(), 2);
+    assert_eq!(second_peer.attributes.len(), 2);
     assert_eq!(
-        second_peer.0[0],
+        second_peer.attributes[0],
         WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
             captured_public_key()
         ))
@@ -537,7 +571,7 @@ fn single_peer(message: &WireguardMessage) -> &WireguardPeer {
 }
 
 fn peer_public_key(peer: &WireguardPeer) -> &WireguardPublicKey {
-    peer.0
+    peer.attributes
         .iter()
         .find_map(|attribute| {
             if let WireguardPeerAttribute::PublicKey(key) = attribute {
@@ -550,7 +584,7 @@ fn peer_public_key(peer: &WireguardPeer) -> &WireguardPublicKey {
 }
 
 fn allowed_ips(peer: &WireguardPeer) -> &[WireguardAllowedIp] {
-    peer.0
+    peer.attributes
         .iter()
         .find_map(|attribute| {
             if let WireguardPeerAttribute::AllowedIps(ips) = attribute {
@@ -568,7 +602,7 @@ fn assert_ipv4_prefix(
     prefix: u8,
 ) {
     assert_eq!(
-        allowed_ip.0,
+        allowed_ip.attributes,
         [
             WireguardAllowedIpAttr::Cidr(prefix),
             WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),

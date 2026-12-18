@@ -4,13 +4,12 @@ use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, parse_u16, parse_u32, DecodeError,
     DefaultNla, EmitWriter, Emitable, EncodeError, EncodeErrorKind,
-    ErrorContext, Nla, NlaBuffer, Parseable, NLA_F_NESTED,
+    ErrorContext, Nla, NlaBuffer, Parseable,
 };
 
 use super::{
     ifname::WireguardIfName,
     key::{WireguardPrivateKey, WireguardPublicKey, WG_KEY_LEN},
-    peer::WireguardPeers,
 };
 use crate::WireguardPeer;
 
@@ -69,7 +68,7 @@ impl WireguardAttribute {
         match self {
             Self::Peers(peers) => {
                 for peer in peers {
-                    for attribute in &peer.0 {
+                    for attribute in &peer.attributes {
                         attribute.validate()?;
                     }
                 }
@@ -77,7 +76,7 @@ impl WireguardAttribute {
             Self::Other(nla) if is_known_device_attr(nla.kind_bare()) => {
                 if let Self::Peers(peers) = parse_raw_attr(nla)? {
                     for peer in peers {
-                        for attribute in &peer.0 {
+                        for attribute in &peer.attributes {
                             attribute.validate()?;
                         }
                     }
@@ -123,9 +122,17 @@ impl Nla for WireguardAttribute {
             Self::PublicKey(_) => WGDEVICE_A_PUBLIC_KEY,
             Self::ListenPort(_) => WGDEVICE_A_LISTEN_PORT,
             Self::Fwmark(_) => WGDEVICE_A_FWMARK,
-            Self::Peers(_) => WGDEVICE_A_PEERS | NLA_F_NESTED,
+            Self::Peers(_) => WGDEVICE_A_PEERS,
             Self::Flags(_) => WGDEVICE_A_FLAGS,
             Self::Other(attr) => attr.kind(),
+        }
+    }
+
+    fn is_nested(&self) -> bool {
+        match self {
+            Self::Peers(_) => true,
+            Self::Other(attr) => attr.is_nested(),
+            _ => false,
         }
     }
 
@@ -174,7 +181,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAttribute {
                 parse_u32(payload)
                     .context("invalid WGDEVICE_A_FWMARK value")?,
             ),
-            WGDEVICE_A_PEERS => Self::Peers(WireguardPeers::parse(buf)?.0),
+            WGDEVICE_A_PEERS => Self::Peers(Vec::<WireguardPeer>::parse(buf)?),
             WGDEVICE_A_FLAGS => {
                 Self::Flags(WireguardDeviceFlags::from_bits_retain(
                     parse_u32(payload)
@@ -191,6 +198,8 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAttribute {
 
 #[cfg(test)]
 mod tests {
+    use netlink_packet_core::NLA_F_NESTED;
+
     use super::*;
 
     fn encode_nla(nla: DefaultNla) -> Vec<u8> {

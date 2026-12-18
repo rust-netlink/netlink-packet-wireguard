@@ -6,56 +6,61 @@ use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, parse_ip, parse_u16, parse_u32,
     parse_u8, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
-    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable,
-    NLA_F_NESTED,
+    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, Parseable,
 };
+
+use crate::nla::check_nla_index;
+
 const WGALLOWEDIP_A_FAMILY: u16 = 1;
 const WGALLOWEDIP_A_IPADDR: u16 = 2;
 const WGALLOWEDIP_A_CIDR_MASK: u16 = 3;
 const WGALLOWEDIP_A_FLAGS: u16 = 4;
 
-pub(crate) struct WireguardAllowedIps(pub(crate) Vec<WireguardAllowedIp>);
-
-impl<'a> Parseable<NlaBuffer<'a>> for WireguardAllowedIps {
-    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
-        let mut ret = Vec::new();
-        for nla in NlasIterator::new(buf.value())? {
-            ret.push(WireguardAllowedIp::parse(&nla)?);
-        }
-        Ok(Self(ret))
-    }
+/// One entry in the `WGPEER_A_ALLOWEDIPS` indexed array.
+///
+/// `index` is used as the nested attribute type. The kernel currently emits
+/// zero on `GET_DEVICE` and ignores it on `SET_DEVICE`; non-zero values are
+/// still preserved for lossless round trips.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WireguardAllowedIp {
+    /// Nested attribute type for this entry.
+    ///
+    /// Must not exceed `NLA_TYPE_MASK` (`0x3fff`); emission fails otherwise.
+    pub index: u16,
+    /// Attributes describing this allowed IP prefix.
+    pub attributes: Vec<WireguardAllowedIpAttr>,
 }
 
-impl std::ops::Deref for WireguardAllowedIps {
-    type Target = Vec<WireguardAllowedIp>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl WireguardAllowedIp {
+    /// Create an indexed allowed-IP entry.
+    pub fn new(index: u16, attributes: Vec<WireguardAllowedIpAttr>) -> Self {
+        Self { index, attributes }
     }
 }
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WireguardAllowedIp(pub Vec<WireguardAllowedIpAttr>);
 
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardAllowedIp {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
-        let mut ret = Vec::new();
-        for nla in NlasIterator::new(buf.value())? {
-            ret.push(WireguardAllowedIpAttr::parse(&nla)?);
-        }
-        Ok(Self(ret))
+        Ok(Self {
+            index: buf.kind_bare(),
+            attributes: Vec::<WireguardAllowedIpAttr>::parse(buf)?,
+        })
     }
 }
 
 impl Nla for WireguardAllowedIp {
     fn kind(&self) -> u16 {
-        // linux kernel always set it to 0
-        NLA_F_NESTED
+        self.index
+    }
+
+    fn is_nested(&self) -> bool {
+        true
     }
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        check_nla_index(self.index, "WireguardAllowedIp")?;
         self.validate()?;
-        self.0.as_slice().emit_nested(out)
+        self.attributes.as_slice().emit_nested(out)
     }
 }
 
@@ -65,7 +70,7 @@ impl WireguardAllowedIp {
         let mut ip = None;
         let mut cidr = None;
 
-        for attr in &self.0 {
+        for attr in &self.attributes {
             match attr {
                 WireguardAllowedIpAttr::Family(value) => family = Some(*value),
                 WireguardAllowedIpAttr::IpAddr(value) => ip = Some(*value),
@@ -152,14 +157,6 @@ fn parse_raw_attr(
     nla.emit(&mut raw)?;
     let buf = NlaBuffer::new(&raw).map_err(decode_to_encode)?;
     WireguardAllowedIpAttr::parse(&buf).map_err(decode_to_encode)
-}
-
-impl std::ops::Deref for WireguardAllowedIp {
-    type Target = Vec<WireguardAllowedIpAttr>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
 }
 
 const AF_INET6: u16 = 10;
@@ -290,6 +287,8 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAllowedIpAttr {
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
+    use netlink_packet_core::{NLA_F_NESTED, NLA_TYPE_MASK};
+
     use super::*;
 
     fn allowed_ip(
@@ -297,11 +296,14 @@ mod tests {
         ip: IpAddr,
         cidr: u8,
     ) -> WireguardAllowedIp {
-        WireguardAllowedIp(vec![
-            WireguardAllowedIpAttr::Family(family),
-            WireguardAllowedIpAttr::IpAddr(ip),
-            WireguardAllowedIpAttr::Cidr(cidr),
-        ])
+        WireguardAllowedIp::new(
+            0,
+            vec![
+                WireguardAllowedIpAttr::Family(family),
+                WireguardAllowedIpAttr::IpAddr(ip),
+                WireguardAllowedIpAttr::Cidr(cidr),
+            ],
+        )
     }
 
     #[test]
@@ -347,7 +349,7 @@ mod tests {
                 IpAddr::V6(Ipv6Addr::LOCALHOST),
                 32,
             ),
-            WireguardAllowedIp(vec![WireguardAllowedIpAttr::Cidr(0)]),
+            WireguardAllowedIp::new(0, vec![WireguardAllowedIpAttr::Cidr(0)]),
         ] {
             let mut output = vec![0xa5];
             assert!(invalid.emit(&mut output).is_err());
@@ -357,53 +359,65 @@ mod tests {
 
     #[test]
     fn validates_known_attributes_supplied_through_other() {
-        let raw_valid = WireguardAllowedIp(vec![
-            WireguardAllowedIpAttr::Other(DefaultNla::new(
-                WGALLOWEDIP_A_CIDR_MASK,
-                vec![32],
-            )),
-            WireguardAllowedIpAttr::Other(DefaultNla::new(
-                WGALLOWEDIP_A_FAMILY,
-                AF_INET.to_ne_bytes().to_vec(),
-            )),
-            WireguardAllowedIpAttr::Other(DefaultNla::new(
-                WGALLOWEDIP_A_IPADDR,
-                Ipv4Addr::LOCALHOST.octets().to_vec(),
-            )),
-        ]);
+        let raw_valid = WireguardAllowedIp::new(
+            0,
+            vec![
+                WireguardAllowedIpAttr::Other(DefaultNla::new(
+                    WGALLOWEDIP_A_CIDR_MASK,
+                    vec![32],
+                )),
+                WireguardAllowedIpAttr::Other(DefaultNla::new(
+                    WGALLOWEDIP_A_FAMILY,
+                    AF_INET.to_ne_bytes().to_vec(),
+                )),
+                WireguardAllowedIpAttr::Other(DefaultNla::new(
+                    WGALLOWEDIP_A_IPADDR,
+                    Ipv4Addr::LOCALHOST.octets().to_vec(),
+                )),
+            ],
+        );
         assert!(raw_valid.emit(&mut Vec::new()).is_ok());
 
-        let raw_invalid = WireguardAllowedIp(vec![
-            WireguardAllowedIpAttr::Cidr(32),
-            WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
-            WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-            WireguardAllowedIpAttr::Other(DefaultNla::new(
-                WGALLOWEDIP_A_FAMILY,
-                AF_INET6.to_ne_bytes().to_vec(),
-            )),
-        ]);
+        let raw_invalid = WireguardAllowedIp::new(
+            0,
+            vec![
+                WireguardAllowedIpAttr::Cidr(32),
+                WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
+                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                WireguardAllowedIpAttr::Other(DefaultNla::new(
+                    WGALLOWEDIP_A_FAMILY,
+                    AF_INET6.to_ne_bytes().to_vec(),
+                )),
+            ],
+        );
         let mut output = vec![0xa5];
         assert!(raw_invalid.emit(&mut output).is_err());
         assert_eq!(output, [0xa5]);
 
-        let malformed =
-            WireguardAllowedIp(vec![WireguardAllowedIpAttr::Other(
-                DefaultNla::new(WGALLOWEDIP_A_FAMILY, vec![0]),
-            )]);
+        let malformed = WireguardAllowedIp::new(
+            0,
+            vec![WireguardAllowedIpAttr::Other(DefaultNla::new(
+                WGALLOWEDIP_A_FAMILY,
+                vec![0],
+            ))],
+        );
         assert!(malformed.emit(&mut Vec::new()).is_err());
     }
 
     #[test]
     fn unknown_address_family_round_trips() {
-        let allowed_ip = WireguardAllowedIp(vec![
-            WireguardAllowedIpAttr::Family(WireguardAddressFamily::Other(
-                0x1234,
-            )),
-            WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::new(
-                192, 0, 2, 1,
-            ))),
-            WireguardAllowedIpAttr::Cidr(u8::MAX),
-        ]);
+        let allowed_ip = WireguardAllowedIp::new(
+            0,
+            vec![
+                WireguardAllowedIpAttr::Family(WireguardAddressFamily::Other(
+                    0x1234,
+                )),
+                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::new(
+                    192, 0, 2, 1,
+                ))),
+                WireguardAllowedIpAttr::Cidr(u8::MAX),
+            ],
+        );
         let mut raw = Vec::new();
         allowed_ip.emit(&mut raw).unwrap();
         assert_eq!(
@@ -422,5 +436,50 @@ mod tests {
             WireguardAllowedIpFlags::from_bits_retain(1 << 31).bits(),
             1 << 31
         );
+    }
+
+    #[test]
+    fn nested_entry_index_round_trips() {
+        let mut value = Vec::new();
+        WireguardAllowedIpAttr::Cidr(24).emit(&mut value).unwrap();
+        WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4)
+            .emit(&mut value)
+            .unwrap();
+        WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 0)))
+            .emit(&mut value)
+            .unwrap();
+
+        let mut raw = Vec::new();
+        DefaultNla::new(7 | NLA_F_NESTED, value)
+            .emit(&mut raw)
+            .unwrap();
+        let parsed =
+            WireguardAllowedIp::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
+        assert_eq!(parsed.index, 7);
+        let mut emitted = Vec::new();
+        parsed.emit(&mut emitted).unwrap();
+        assert_eq!(emitted, raw);
+    }
+
+    #[test]
+    fn nested_entry_index_limit_is_enforced() {
+        let attributes = vec![
+            WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
+            WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+            WireguardAllowedIpAttr::Cidr(0),
+        ];
+        let valid = WireguardAllowedIp::new(NLA_TYPE_MASK, attributes.clone());
+        let mut raw = Vec::new();
+        valid.emit(&mut raw).unwrap();
+        assert_eq!(
+            u16::from_ne_bytes([raw[2], raw[3]]),
+            NLA_TYPE_MASK | NLA_F_NESTED
+        );
+
+        let invalid = WireguardAllowedIp::new(NLA_TYPE_MASK + 1, attributes);
+        let mut output = vec![0xa5];
+        let error = invalid.emit(&mut output).unwrap_err();
+        assert_eq!(error.kind(), EncodeErrorKind::InvalidValue);
+        assert_eq!(output, [0xa5]);
     }
 }
