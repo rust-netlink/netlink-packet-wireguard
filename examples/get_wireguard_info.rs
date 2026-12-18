@@ -91,7 +91,7 @@ fn print_wg_payload(wg: WireguardMessage) {
             WireguardAttribute::Peers(peers) => {
                 for peer in peers {
                     println!("Peer: ");
-                    print_wg_peer(peer);
+                    print_wg_peer(&peer.attributes);
                 }
             }
             _ => (),
@@ -124,7 +124,7 @@ fn print_wg_peer(attrs: &[WireguardPeerAttribute]) {
             WireguardPeerAttribute::TxBytes(v) => println!("  TxBytes: {}", v),
             WireguardPeerAttribute::AllowedIps(ips) => {
                 for ip in ips {
-                    print_wg_allowedip(ip);
+                    print_wg_allowedip(&ip.attributes);
                 }
             }
             _ => (),
