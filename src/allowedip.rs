@@ -5,8 +5,8 @@ use std::net::IpAddr;
 use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, parse_ip, parse_u16, parse_u32,
-    DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError, ErrorContext,
-    Nla, NlaBuffer, NlasIterator, Parseable, NLA_F_NESTED,
+    parse_u8, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
+    ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable, NLA_F_NESTED,
 };
 const WGALLOWEDIP_A_FAMILY: u16 = 1;
 const WGALLOWEDIP_A_IPADDR: u16 = 2;
@@ -158,7 +158,10 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAllowedIpAttr {
                 parse_ip(payload)
                     .context("invalid WGALLOWEDIP_A_IPADDR value")?,
             ),
-            WGALLOWEDIP_A_CIDR_MASK => Self::Cidr(payload[0]),
+            WGALLOWEDIP_A_CIDR_MASK => Self::Cidr(
+                parse_u8(payload)
+                    .context("invalid WGALLOWEDIP_A_CIDR_MASK value")?,
+            ),
             WGALLOWEDIP_A_FLAGS => {
                 Self::Flags(WireguardAllowedIpFlags::from_bits_retain(
                     parse_u32(payload)
