@@ -6,7 +6,8 @@ use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, append_u64, parse_u16, parse_u32,
     parse_u64, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
-    ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable, NLA_F_NESTED,
+    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable,
+    NLA_F_NESTED,
 };
 use zerocopy::{
     byteorder::native_endian::I64 as NativeI64, FromBytes, Immutable,
@@ -177,6 +178,7 @@ impl Nla for WireguardPeerAttribute {
     }
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.validate()?;
         match self {
             Self::PublicKey(v) => append_bytes(out, v.as_bytes()),
             Self::PresharedKey(v) => append_bytes(out, v.as_bytes()),
@@ -192,6 +194,56 @@ impl Nla for WireguardPeerAttribute {
         }
         Ok(())
     }
+}
+
+impl WireguardPeerAttribute {
+    pub(crate) fn validate(&self) -> Result<(), EncodeError> {
+        match self {
+            Self::AllowedIps(ips) => {
+                for ip in ips {
+                    ip.validate()?;
+                }
+            }
+            Self::Other(nla) if is_known_peer_attr(nla.kind_bare()) => {
+                if let Self::AllowedIps(ips) = parse_raw_attr(nla)? {
+                    for ip in ips {
+                        ip.validate()?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn is_known_peer_attr(kind: u16) -> bool {
+    matches!(
+        kind,
+        WGPEER_A_PUBLIC_KEY
+            | WGPEER_A_PRESHARED_KEY
+            | WGPEER_A_FLAGS
+            | WGPEER_A_ENDPOINT
+            | WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL
+            | WGPEER_A_LAST_HANDSHAKE_TIME
+            | WGPEER_A_RX_BYTES
+            | WGPEER_A_TX_BYTES
+            | WGPEER_A_ALLOWEDIPS
+            | WGPEER_A_PROTOCOL_VERSION
+    )
+}
+
+fn parse_raw_attr(
+    nla: &DefaultNla,
+) -> Result<WireguardPeerAttribute, EncodeError> {
+    let mut raw = Vec::new();
+    nla.emit(&mut raw)?;
+    let buf = NlaBuffer::new(&raw).map_err(decode_to_encode)?;
+    WireguardPeerAttribute::parse(&buf).map_err(decode_to_encode)
+}
+
+fn decode_to_encode(err: DecodeError) -> EncodeError {
+    EncodeError::new(EncodeErrorKind::InvalidValue, err.to_string())
 }
 
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
