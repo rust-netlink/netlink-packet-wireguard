@@ -26,11 +26,14 @@ const WGDEVICE_A_PEERS: u16 = 8;
 const WGDEVICE_F_REPLACE_PEERS: u32 = 1;
 
 bitflags! {
+    /// Flags of a WireGuard device operation.
+    ///
+    /// `all()` contains only flags defined by the kernel. Unknown bits are
+    /// retained when parsing.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct WireguardDeviceFlags: u32 {
         const ReplacePeers = WGDEVICE_F_REPLACE_PEERS;
-        const _ = !0;
     }
 }
 
@@ -230,5 +233,17 @@ mod tests {
         ] {
             assert!(attribute.emit(&mut Vec::new()).is_ok());
         }
+    }
+
+    #[test]
+    fn all_device_flags_are_known_bits() {
+        assert_eq!(
+            WireguardDeviceFlags::all().bits(),
+            WGDEVICE_F_REPLACE_PEERS
+        );
+        assert_eq!(
+            WireguardDeviceFlags::from_bits_retain(1 << 31).bits(),
+            1 << 31
+        );
     }
 }

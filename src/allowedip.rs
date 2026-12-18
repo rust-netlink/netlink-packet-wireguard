@@ -190,11 +190,14 @@ impl From<WireguardAddressFamily> for u16 {
 const WGALLOWEDIP_F_REMOVE_ME: u32 = 1;
 
 bitflags! {
+    /// Flags of a WireGuard allowed-IP operation.
+    ///
+    /// `all()` contains only flags defined by the kernel. Unknown bits are
+    /// retained when parsing.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct WireguardAllowedIpFlags: u32 {
         const RemoveMe = WGALLOWEDIP_F_REMOVE_ME;
-        const _ = !0;
     }
 }
 
@@ -382,5 +385,17 @@ mod tests {
                 DefaultNla::new(WGALLOWEDIP_A_FAMILY, vec![0]),
             )]);
         assert!(malformed.emit(&mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn all_allowed_ip_flags_are_known_bits() {
+        assert_eq!(
+            WireguardAllowedIpFlags::all().bits(),
+            WGALLOWEDIP_F_REMOVE_ME
+        );
+        assert_eq!(
+            WireguardAllowedIpFlags::from_bits_retain(1 << 31).bits(),
+            1 << 31
+        );
     }
 }
