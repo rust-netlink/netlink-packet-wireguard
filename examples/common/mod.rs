@@ -30,7 +30,7 @@ pub fn resolve_family_id(socket: &mut Socket, family_name: &str) -> u16 {
                 .unwrap();
         match msg.payload {
             NetlinkPayload::InnerMessage(genlmsg) => {
-                for nla in genlmsg.payload.nlas {
+                for nla in genlmsg.payload.attrs {
                     if let GenlCtrlAttr::FamilyId(id) = nla {
                         return id;
                     }

@@ -5,9 +5,9 @@ use std::{convert::TryInto, net::SocketAddr};
 use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_i64, append_u16, append_u32, append_u64, parse_i64,
-    parse_u16, parse_u32, parse_u64, DecodeError, DefaultNla, Emitable,
-    EncodeError, ErrorContext, Nla, NlaBuffer, NlasIterator, Parseable,
-    NLA_F_NESTED,
+    parse_u16, parse_u32, parse_u64, DecodeError, DefaultNla, EmitWriter,
+    Emitable, EncodeError, ErrorContext, Nla, NlaBuffer, NlasIterator,
+    Parseable, NLA_F_NESTED,
 };
 
 use super::{
@@ -54,8 +54,8 @@ impl Nla for WireguardPeer {
         NLA_F_NESTED
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.0.as_slice().emit(out)
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.0.as_slice().emit_nested(out)
     }
 }
 
@@ -76,7 +76,7 @@ pub struct WireguardTimeSpec {
 }
 
 impl Emitable for WireguardTimeSpec {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         append_i64(out, self.seconds);
         append_i64(out, self.nano_seconds);
         Ok(())
@@ -166,16 +166,16 @@ impl Nla for WireguardPeerAttribute {
         }
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             Self::PublicKey(v) => append_bytes(out, v),
             Self::PresharedKey(v) => append_bytes(out, v),
             Self::Endpoint(v) => emit_socket_addr(v, out),
             Self::PersistentKeepalive(v) => append_u16(out, *v),
-            Self::LastHandshake(v) => v.emit(out)?,
+            Self::LastHandshake(v) => v.emit_nested(out)?,
             Self::RxBytes(v) => append_u64(out, *v),
             Self::TxBytes(v) => append_u64(out, *v),
-            Self::AllowedIps(v) => v.as_slice().emit(out)?,
+            Self::AllowedIps(v) => v.as_slice().emit_nested(out)?,
             Self::ProtocolVersion(v) => append_u32(out, *v),
             Self::Flags(v) => append_u32(out, v.bits()),
             Self::Other(v) => return v.emit_value(out),
@@ -187,7 +187,7 @@ impl Nla for WireguardPeerAttribute {
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
-        Ok(match buf.kind() {
+        Ok(match buf.kind_bare() {
             WGPEER_A_PUBLIC_KEY => Self::PublicKey(
                 payload
                     .try_into()

@@ -5,8 +5,8 @@ use std::net::IpAddr;
 use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, parse_ip, parse_u16, parse_u32,
-    DecodeError, DefaultNla, Emitable, EncodeError, ErrorContext, Nla,
-    NlaBuffer, NlasIterator, Parseable, NLA_F_NESTED,
+    DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError, ErrorContext,
+    Nla, NlaBuffer, NlasIterator, Parseable, NLA_F_NESTED,
 };
 const WGALLOWEDIP_A_FAMILY: u16 = 1;
 const WGALLOWEDIP_A_IPADDR: u16 = 2;
@@ -52,8 +52,8 @@ impl Nla for WireguardAllowedIp {
         NLA_F_NESTED
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.0.as_slice().emit(out)
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.0.as_slice().emit_nested(out)
     }
 }
 
@@ -130,7 +130,7 @@ impl Nla for WireguardAllowedIpAttr {
         }
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             Self::Family(v) => append_u16(out, u16::from(*v)),
             Self::IpAddr(ip) => match ip {
@@ -148,7 +148,7 @@ impl Nla for WireguardAllowedIpAttr {
 impl<'a> Parseable<NlaBuffer<'a>> for WireguardAllowedIpAttr {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
-        Ok(match buf.kind() {
+        Ok(match buf.kind_bare() {
             WGALLOWEDIP_A_FAMILY => Self::Family(
                 parse_u16(payload)
                     .context("invalid WGALLOWEDIP_A_FAMILY value")?

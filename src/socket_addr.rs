@@ -7,7 +7,7 @@ use std::{
 
 use netlink_packet_core::{
     append_bytes, append_u16, append_u16_be, append_u32, parse_u16_be,
-    parse_u32, DecodeError,
+    parse_u32, DecodeError, EmitWriter,
 };
 
 pub(crate) const SOCKET_ADDR_V4_LEN: usize = 16;
@@ -42,7 +42,7 @@ fn parse_socket_addr_v4(payload: &[u8]) -> SocketAddrV4 {
     SocketAddrV4::new(ip, port)
 }
 
-fn emit_socket_addr_v4(addr: &SocketAddrV4, out: &mut Vec<u8>) {
+fn emit_socket_addr_v4(addr: &SocketAddrV4, out: &mut EmitWriter<'_>) {
     append_u16(out, AF_INET);
     append_u16_be(out, addr.port());
     append_bytes(out, addr.ip().octets().as_slice());
@@ -50,7 +50,7 @@ fn emit_socket_addr_v4(addr: &SocketAddrV4, out: &mut Vec<u8>) {
     append_bytes(out, [0; 8].as_slice());
 }
 
-fn emit_socket_addr_v6(addr: &SocketAddrV6, out: &mut Vec<u8>) {
+fn emit_socket_addr_v6(addr: &SocketAddrV6, out: &mut EmitWriter<'_>) {
     append_u16(out, AF_INET6);
     append_u16_be(out, addr.port());
     append_u32(out, addr.flowinfo());
@@ -58,7 +58,7 @@ fn emit_socket_addr_v6(addr: &SocketAddrV6, out: &mut Vec<u8>) {
     append_u32(out, addr.scope_id());
 }
 
-pub(crate) fn emit_socket_addr(addr: &SocketAddr, out: &mut Vec<u8>) {
+pub(crate) fn emit_socket_addr(addr: &SocketAddr, out: &mut EmitWriter<'_>) {
     match addr {
         SocketAddr::V4(v4) => emit_socket_addr_v4(v4, out),
         SocketAddr::V6(v6) => emit_socket_addr_v6(v6, out),
