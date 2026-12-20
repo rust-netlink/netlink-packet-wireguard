@@ -20,5 +20,5 @@ zerocopy = { version = "0.8", features = ["derive"] }
 base64 = "0.22.1"
 getrandom = "0.4.2"
 libc = "0.2.98"
-netlink-sys = { version = "1.0.0-rc2" }
+netlink-sys = { version = "1.0.0-rc3" }
 pretty_assertions = "1.4.1"
