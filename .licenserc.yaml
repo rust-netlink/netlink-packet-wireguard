@@ -4,6 +4,7 @@ header:
       SPDX-License-Identifier: MIT
   paths-ignore:
     - 'target'
+    - '**/*.b64'
     - '**/*.toml'
     - '**/*.lock'
     - '**/*.yml'

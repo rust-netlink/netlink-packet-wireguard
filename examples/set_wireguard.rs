@@ -41,7 +41,7 @@ fn main() {
         .try_into()
         .unwrap();
 
-    let mut socket = Socket::new(NETLINK_GENERIC as isize).unwrap();
+    let mut socket = Socket::new(NETLINK_GENERIC).unwrap();
     socket.bind_auto().unwrap();
     socket.connect(&NlSocketAddr::new(0, 0)).unwrap();
 
