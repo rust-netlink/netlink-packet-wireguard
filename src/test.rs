@@ -436,6 +436,73 @@ fn test_allowedip_remove_flag_capture() {
     assert_eq!(buffer, raw);
 }
 
+fn assert_peer_flag_capture(encoded: &str, expected_flag: WireguardPeerFlags) {
+    let raw = decode_capture(encoded);
+    let expected = WireguardMessage::new(
+        WireguardCmd::SetDevice,
+        vec![
+            WireguardAttribute::IfName(
+                WireguardIfName::new("wgflags0").unwrap(),
+            ),
+            WireguardAttribute::Peers(vec![WireguardPeer::new(
+                0,
+                vec![
+                    WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                        [
+                            0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+                            0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30,
+                            0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
+                            0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40,
+                        ],
+                    )),
+                    WireguardPeerAttribute::Flags(expected_flag),
+                ],
+            )]),
+        ],
+    );
+    let header = GenlHeader::parse(&raw).unwrap();
+
+    assert_eq!(
+        header,
+        GenlHeader {
+            cmd: WireguardCmd::SetDevice.into(),
+            version: 1,
+        }
+    );
+    assert_eq!(
+        expected,
+        WireguardMessage::parse_with_param(&raw[4..], header).unwrap()
+    );
+
+    let mut buffer = Vec::new();
+    header.emit(&mut buffer).unwrap();
+    expected.emit(&mut buffer).unwrap();
+    assert_eq!(buffer, raw);
+}
+
+// nlmon capture from the dev VM running Linux 7.3.9 and wireguard-tools
+// 1.0.20260223. `wg set wgflags0 peer ... remove` produced this request.
+#[test]
+fn test_peer_remove_flag_capture() {
+    assert_peer_flag_capture(
+        "AQEAAA0AAgB3Z2ZsYWdzMAAAAAA0AAiAMAAAgCQAAQAhIiMkJSYnKCkqKywtLi8w\
+         MTIzNDU2Nzg5Ojs8PT4/QAgAAwABAAAA",
+        WireguardPeerFlags::RemoveMe,
+    );
+}
+
+// nlmon capture from the dev VM running Linux 7.3.9. The `wg` CLI does not
+// expose update-only, so a raw WG_CMD_SET_DEVICE request carrying this flag
+// was sent to an existing peer.
+#[test]
+fn test_peer_update_only_flag_capture() {
+    assert_peer_flag_capture(
+        "AQEAAA0AAgB3Z2ZsYWdzMAAAAAA0AAiAMAAAgCQAAQAhIiMkJSYnKCkqKywtLi8w\
+         MTIzNDU2Nzg5Ojs8PT4/QAgAAwAEAAAA",
+        WireguardPeerFlags::UpdateOnly,
+    );
+}
+
 // nlmon capture from the dev VM running Linux 7.3.9. One synthetic WireGuard
 // peer was configured with 140 IPv4 /32 allowed IPs. The kernel split its
 // WG_CMD_GET_DEVICE dump into two messages: the first is full (4092 bytes on
@@ -527,6 +594,55 @@ fn test_fragmented_dump_replies() {
         message.emit(&mut buffer).unwrap();
         assert_eq!(buffer, raw);
     }
+}
+
+// nlmon capture from the dev VM running Linux 7.3.9. The interface had one
+// small peer followed by a peer with 140 IPv4 /32 allowed IPs. After the first
+// peer completed, the dump continuation omitted every device attribute and
+// carried only the final seven allowed IPs for the second peer.
+#[test]
+fn test_dump_continuation_without_device_attributes() {
+    let raw = decode_capture(include_str!(
+        "../tests/fixtures/wg_dump_continuation_without_device.b64"
+    ));
+    let header = GenlHeader::parse(&raw).unwrap();
+    let message =
+        WireguardMessage::parse_with_param(&raw[4..], header).unwrap();
+
+    assert_eq!(
+        header,
+        GenlHeader {
+            cmd: WireguardCmd::GetDevice.into(),
+            version: 1,
+        }
+    );
+    assert_eq!(message.interface_attribute_count(), 0);
+    assert!(matches!(
+        message.attributes.as_slice(),
+        [WireguardAttribute::Peers(_)]
+    ));
+
+    let peer = single_peer(&message);
+    assert_eq!(peer.index, 0);
+    assert_eq!(peer.attributes.len(), 2);
+    assert_eq!(
+        peer.attributes[0],
+        WireguardPeerAttribute::PublicKey(WireguardPublicKey::new([
+            0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab,
+            0xac, 0xad, 0xae, 0xaf, 0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6,
+            0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf, 0xc0,
+        ]))
+    );
+    let ips = allowed_ips(peer);
+    assert_eq!(ips.len(), 7);
+    for (offset, allowed_ip) in ips.iter().enumerate() {
+        assert_ipv4_prefix(allowed_ip, [10, 20, 0, 133 + offset as u8], 32);
+    }
+
+    let mut buffer = Vec::new();
+    header.emit(&mut buffer).unwrap();
+    message.emit(&mut buffer).unwrap();
+    assert_eq!(buffer, raw);
 }
 
 fn decode_capture(encoded: &str) -> Vec<u8> {
