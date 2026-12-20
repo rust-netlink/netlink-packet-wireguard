@@ -1,4 +1,68 @@
 # Changelog
+## [1.0.0-rc1] - 2026-12-20
+### Breaking changes
+ - API break: Adopt `netlink-packet-core` 1.0.0,
+   `netlink-packet-generic` 1.0.0-rc3, and `netlink-sys` 1.0.0-rc3.
+   Emission uses the fallible `EmitWriter` API, parsing uses validated
+   `NlaBuffer` values, and `GenlFamily::version()` is replaced by
+   `GenlFamily::outbound_version()`. (7ff0313, ee68223, 7cac5ce, 4d90be8,
+   2fbdc83)
+ - API break: Replace the `String` payload of `WGDEVICE_A_IFNAME` with
+   `WireguardIfName`, which preserves non-UTF-8 names and enforces the
+   kernel's interface-name rules. (7986e2d)
+ - API break: Replace raw key arrays with `WireguardPrivateKey`,
+   `WireguardPublicKey`, and `WireguardPresharedKey`. Secret keys are
+   redacted from `Debug` output and zeroized on drop. (7986e2d)
+ - API break: Replace the tuple structs `WireguardPeer` and
+   `WireguardAllowedIp` with non-exhaustive structs exposing their nested
+   array `index` and named `attributes`. (57d2aa4)
+ - API break: Type `WGPEER_A_PROTOCOL_VERSION` as
+   `WireguardProtocolVersion` instead of `u32`. (cc553b3)
+ - API break: Mark `WireguardMessage` as non-exhaustive and add
+   `WireguardMessage::new()`. (5d7fb8c)
+ - API break: Limit the `all()` masks of `WireguardDeviceFlags`,
+   `WireguardPeerFlags`, and `WireguardAllowedIpFlags` to named kernel
+   flags; unknown decoded bits are still retained. (db2fbbe)
+
+### New features
+ - Add bounded, kernel-validated `WireguardIfName`. (7986e2d)
+ - Add role-specific WireGuard key types with secret redaction and
+   zeroization. (7986e2d)
+ - Add `WireguardProtocolVersion` with lossless handling of unknown
+   versions. (cc553b3)
+ - Add public constructors and preserved indices for `WireguardPeer` and
+   `WireguardAllowedIp`. (57d2aa4)
+ - Add `WireguardMessage::interface_attribute_count()` to expose interface
+   selectors, including known raw attributes. (b6ef3da)
+ - Preserve unknown WireGuard allowed-IP address families and full-range
+   CIDR values during round trips. (8ec21c2)
+
+### Bug fixes
+ - Validate parsed WireGuard messages and emitted attributes, including
+   generic netlink versions, SET_DEVICE interface selectors, key lengths,
+   allowed-IP family/address/CIDR consistency, and nested entry indices.
+   (6f32e3f, b6ef3da, a35b04d)
+ - Reject known attributes represented as `Other(DefaultNla)` unless they
+   use the canonical NLA flags, while preserving arbitrary flags on unknown
+   attributes. (a35b04d)
+ - Parse CIDR masks as `u8`, rejecting empty or oversized payloads instead
+   of panicking. (a9155c9)
+ - Parse and emit IPv6 endpoint flow information in network byte order.
+   (246cabf)
+ - Use packed zerocopy layouts for socket addresses and timestamps, and
+   reject truncated, oversized, or mismatched values. (34f46b6)
+ - Do not report successful netlink ACKs as errors, and report errors
+   carried by `NLMSG_DONE`. (d606b22, 6ea1f29)
+ - Receive complete netlink datagrams and track the received length in the
+   examples. (1c00314)
+ - Add nlmon capture and endian regression coverage for allowed-IP and peer
+   flags, handshake data, and dump continuations. (efa6efe, 434eafa)
+ - Remove manifest warnings and unused dependencies. (eb0fa56)
+ - Ignore base64 capture fixtures in the license check and use
+   `netlink-sys` 1.0.0-rc3 in CI. (2fbdc83)
+ - Document the public API, wire-format constraints, and remaining
+   alignment work. (b4b18cd, d58680d, 65b36cf, 5d7fb8c)
+
 ## [0.5.1] - 2026-11-04
 ### Breaking changes
  - N/A
