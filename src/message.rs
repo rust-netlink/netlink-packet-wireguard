@@ -52,6 +52,18 @@ impl WireguardMessage {
     pub fn new(cmd: WireguardCmd, attributes: Vec<WireguardAttribute>) -> Self {
         Self { cmd, attributes }
     }
+
+    /// Return the number of `WGDEVICE_A_IFINDEX` or `WGDEVICE_A_IFNAME`
+    /// attributes.
+    ///
+    /// Known selector attributes preserved as
+    /// [`WireguardAttribute::Other`] are included.
+    pub fn interface_attribute_count(&self) -> usize {
+        self.attributes
+            .iter()
+            .filter(|attribute| attribute.is_interface_attribute())
+            .count()
+    }
 }
 
 impl GenlFamily for WireguardMessage {
@@ -74,11 +86,7 @@ impl Emitable for WireguardMessage {
         // dump continuation can omit them, so only SET_DEVICE has an
         // unambiguous request shape here.
         if u8::from(self.cmd) == WG_CMD_SET_DEVICE {
-            let interface_attributes = self
-                .attributes
-                .iter()
-                .filter(|attribute| attribute.is_interface_attribute())
-                .count();
+            let interface_attributes = self.interface_attribute_count();
             if interface_attributes != 1 {
                 return Err(EncodeError::new(
                     EncodeErrorKind::InvalidValue,
@@ -201,5 +209,25 @@ mod tests {
                 .emit(&mut Vec::new())
                 .is_ok());
         }
+    }
+
+    #[test]
+    fn interface_attribute_count_includes_raw_known_selectors() {
+        let message = WireguardMessage::new(
+            WireguardCmd::GetDevice,
+            vec![
+                WireguardAttribute::IfIndex(1),
+                WireguardAttribute::IfName(
+                    WireguardIfName::new("wg0").unwrap(),
+                ),
+                WireguardAttribute::Other(DefaultNla::new(
+                    1,
+                    b"garbage".to_vec(),
+                )),
+                WireguardAttribute::Other(DefaultNla::new(3, vec![0; 32])),
+            ],
+        );
+
+        assert_eq!(message.interface_attribute_count(), 3);
     }
 }
