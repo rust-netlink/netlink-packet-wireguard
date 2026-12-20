@@ -6,10 +6,10 @@ use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, parse_ip, parse_u16, parse_u32,
     parse_u8, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
-    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, Parseable,
+    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, Parseable, NLA_F_NESTED,
 };
 
-use crate::nla::check_nla_index;
+use crate::nla::{check_known_nla_flags, check_nla_index};
 
 const WGALLOWEDIP_A_FAMILY: u16 = 1;
 const WGALLOWEDIP_A_IPADDR: u16 = 2;
@@ -50,11 +50,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAllowedIp {
 
 impl Nla for WireguardAllowedIp {
     fn kind(&self) -> u16 {
-        self.index
-    }
-
-    fn is_nested(&self) -> bool {
-        true
+        self.index | NLA_F_NESTED
     }
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
@@ -211,6 +207,10 @@ pub enum WireguardAllowedIpAttr {
     IpAddr(IpAddr),
     Cidr(u8),
     Flags(WireguardAllowedIpFlags),
+    /// An attribute not recognized by this crate.
+    ///
+    /// A known attribute supplied through this variant must use the canonical
+    /// [`Nla::kind`] flags. Emission rejects mismatched flags.
     Other(DefaultNla),
 }
 
@@ -245,7 +245,12 @@ impl WireguardAllowedIpAttr {
     fn validate(&self) -> Result<(), EncodeError> {
         if let Self::Other(nla) = self {
             if is_known_allowedip_attr(nla.kind_bare()) {
-                parse_raw_attr(nla)?;
+                let parsed = parse_raw_attr(nla)?;
+                check_known_nla_flags(
+                    nla.kind(),
+                    parsed.kind(),
+                    "WireGuard allowed-IP",
+                )?;
             }
         }
         Ok(())
@@ -287,7 +292,9 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAllowedIpAttr {
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    use netlink_packet_core::{NLA_F_NESTED, NLA_TYPE_MASK};
+    use netlink_packet_core::{
+        NLA_F_NESTED, NLA_F_NET_BYTEORDER, NLA_TYPE_MASK,
+    };
 
     use super::*;
 
@@ -405,6 +412,23 @@ mod tests {
     }
 
     #[test]
+    fn raw_known_attributes_require_canonical_flags() {
+        for kind in [
+            WGALLOWEDIP_A_FAMILY | NLA_F_NESTED,
+            WGALLOWEDIP_A_FAMILY | NLA_F_NET_BYTEORDER,
+            WGALLOWEDIP_A_FAMILY | NLA_F_NESTED | NLA_F_NET_BYTEORDER,
+        ] {
+            let attribute = WireguardAllowedIpAttr::Other(DefaultNla::new(
+                kind,
+                AF_INET.to_ne_bytes().to_vec(),
+            ));
+            let mut output = vec![0xa5];
+            assert!(attribute.emit(&mut output).is_err());
+            assert_eq!(output, [0xa5]);
+        }
+    }
+
+    #[test]
     fn unknown_address_family_round_trips() {
         let allowed_ip = WireguardAllowedIp::new(
             0,
@@ -456,6 +480,8 @@ mod tests {
         let parsed =
             WireguardAllowedIp::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
         assert_eq!(parsed.index, 7);
+        assert_eq!(Nla::kind(&parsed), 7 | NLA_F_NESTED);
+        assert!(Nla::is_nested(&parsed));
         let mut emitted = Vec::new();
         parsed.emit(&mut emitted).unwrap();
         assert_eq!(emitted, raw);

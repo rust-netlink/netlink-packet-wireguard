@@ -4,14 +4,14 @@ use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, parse_u16, parse_u32, DecodeError,
     DefaultNla, EmitWriter, Emitable, EncodeError, EncodeErrorKind,
-    ErrorContext, Nla, NlaBuffer, Parseable,
+    ErrorContext, Nla, NlaBuffer, Parseable, NLA_F_NESTED,
 };
 
 use super::{
     ifname::WireguardIfName,
     key::{WireguardPrivateKey, WireguardPublicKey, WG_KEY_LEN},
 };
-use crate::WireguardPeer;
+use crate::{nla::check_known_nla_flags, WireguardPeer};
 
 const WGDEVICE_A_IFINDEX: u16 = 1;
 const WGDEVICE_A_IFNAME: u16 = 2;
@@ -47,6 +47,10 @@ pub enum WireguardAttribute {
     Fwmark(u32),
     Peers(Vec<WireguardPeer>),
     Flags(WireguardDeviceFlags),
+    /// An attribute not recognized by this crate.
+    ///
+    /// A known attribute supplied through this variant must use the canonical
+    /// [`Nla::kind`] flags. Emission rejects mismatched flags.
     Other(DefaultNla),
 }
 
@@ -74,7 +78,13 @@ impl WireguardAttribute {
                 }
             }
             Self::Other(nla) if is_known_device_attr(nla.kind_bare()) => {
-                if let Self::Peers(peers) = parse_raw_attr(nla)? {
+                let parsed = parse_raw_attr(nla)?;
+                check_known_nla_flags(
+                    nla.kind(),
+                    parsed.kind(),
+                    "WireGuard device",
+                )?;
+                if let Self::Peers(peers) = parsed {
                     for peer in peers {
                         for attribute in &peer.attributes {
                             attribute.validate()?;
@@ -122,17 +132,9 @@ impl Nla for WireguardAttribute {
             Self::PublicKey(_) => WGDEVICE_A_PUBLIC_KEY,
             Self::ListenPort(_) => WGDEVICE_A_LISTEN_PORT,
             Self::Fwmark(_) => WGDEVICE_A_FWMARK,
-            Self::Peers(_) => WGDEVICE_A_PEERS,
+            Self::Peers(_) => WGDEVICE_A_PEERS | NLA_F_NESTED,
             Self::Flags(_) => WGDEVICE_A_FLAGS,
             Self::Other(attr) => attr.kind(),
-        }
-    }
-
-    fn is_nested(&self) -> bool {
-        match self {
-            Self::Peers(_) => true,
-            Self::Other(attr) => attr.is_nested(),
-            _ => false,
         }
     }
 
@@ -198,7 +200,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardAttribute {
 
 #[cfg(test)]
 mod tests {
-    use netlink_packet_core::NLA_F_NESTED;
+    use netlink_packet_core::NLA_F_NET_BYTEORDER;
 
     use super::*;
 
@@ -242,6 +244,65 @@ mod tests {
         ] {
             assert!(attribute.emit(&mut Vec::new()).is_ok());
         }
+    }
+
+    #[test]
+    fn raw_known_device_attributes_require_canonical_flags() {
+        let peer = encode_nla(DefaultNla::new(NLA_F_NESTED, Vec::new()));
+        let invalid_attributes = [
+            WireguardAttribute::Other(DefaultNla::new(
+                WGDEVICE_A_IFNAME | NLA_F_NESTED,
+                b"wg0\0".to_vec(),
+            )),
+            WireguardAttribute::Other(DefaultNla::new(
+                WGDEVICE_A_IFNAME | NLA_F_NET_BYTEORDER,
+                b"wg0\0".to_vec(),
+            )),
+            WireguardAttribute::Other(DefaultNla::new(
+                WGDEVICE_A_PEERS,
+                peer.clone(),
+            )),
+            WireguardAttribute::Other(DefaultNla::new(
+                WGDEVICE_A_PEERS | NLA_F_NESTED | NLA_F_NET_BYTEORDER,
+                peer.clone(),
+            )),
+        ];
+        for attribute in invalid_attributes {
+            let mut output = vec![0xa5];
+            assert!(attribute.emit(&mut output).is_err());
+            assert_eq!(output, [0xa5]);
+        }
+
+        let valid = WireguardAttribute::Other(DefaultNla::new(
+            WGDEVICE_A_PEERS | NLA_F_NESTED,
+            peer,
+        ));
+        assert!(valid.emit(&mut Vec::new()).is_ok());
+    }
+
+    #[test]
+    fn nested_flag_is_part_of_kind() {
+        let peers = WireguardAttribute::Peers(Vec::new());
+        assert_eq!(Nla::kind(&peers), WGDEVICE_A_PEERS | NLA_F_NESTED);
+        assert!(Nla::is_nested(&peers));
+    }
+
+    #[test]
+    fn unknown_attribute_flags_round_trip() {
+        let kind = 99 | NLA_F_NESTED | NLA_F_NET_BYTEORDER;
+        let attribute =
+            WireguardAttribute::Other(DefaultNla::new(kind, vec![1, 2, 3]));
+        let mut raw = Vec::new();
+        attribute.emit(&mut raw).unwrap();
+        assert_eq!(u16::from_ne_bytes([raw[2], raw[3]]), kind);
+        assert_eq!(Nla::kind(&attribute), kind);
+        assert_eq!(
+            Nla::kind(
+                &WireguardAttribute::parse(&NlaBuffer::new(&raw).unwrap())
+                    .unwrap()
+            ),
+            kind
+        );
     }
 
     #[test]

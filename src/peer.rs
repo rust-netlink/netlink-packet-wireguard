@@ -6,7 +6,7 @@ use bitflags::bitflags;
 use netlink_packet_core::{
     append_bytes, append_u16, append_u32, append_u64, parse_u16, parse_u32,
     parse_u64, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeError,
-    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, Parseable,
+    EncodeErrorKind, ErrorContext, Nla, NlaBuffer, Parseable, NLA_F_NESTED,
 };
 use zerocopy::{
     byteorder::native_endian::I64 as NativeI64, FromBytes, Immutable,
@@ -17,7 +17,10 @@ use super::{
     key::{WireguardPresharedKey, WireguardPublicKey},
     socket_addr::{emit_socket_addr, parse_socket_addr},
 };
-use crate::{nla::check_nla_index, WireguardAllowedIp};
+use crate::{
+    nla::{check_known_nla_flags, check_nla_index},
+    WireguardAllowedIp,
+};
 
 /// One entry in the `WGDEVICE_A_PEERS` indexed array.
 ///
@@ -53,11 +56,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeer {
 
 impl Nla for WireguardPeer {
     fn kind(&self) -> u16 {
-        self.index
-    }
-
-    fn is_nested(&self) -> bool {
-        true
+        self.index | NLA_F_NESTED
     }
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
@@ -201,6 +200,10 @@ pub enum WireguardPeerAttribute {
     AllowedIps(Vec<WireguardAllowedIp>),
     ProtocolVersion(WireguardProtocolVersion),
     Flags(WireguardPeerFlags),
+    /// An attribute not recognized by this crate.
+    ///
+    /// A known attribute supplied through this variant must use the canonical
+    /// [`Nla::kind`] flags. Emission rejects mismatched flags.
     Other(DefaultNla),
 }
 
@@ -216,18 +219,10 @@ impl Nla for WireguardPeerAttribute {
             Self::LastHandshake(_) => WGPEER_A_LAST_HANDSHAKE_TIME,
             Self::RxBytes(_) => WGPEER_A_RX_BYTES,
             Self::TxBytes(_) => WGPEER_A_TX_BYTES,
-            Self::AllowedIps(_) => WGPEER_A_ALLOWEDIPS,
+            Self::AllowedIps(_) => WGPEER_A_ALLOWEDIPS | NLA_F_NESTED,
             Self::ProtocolVersion(_) => WGPEER_A_PROTOCOL_VERSION,
             Self::Flags(_) => WGPEER_A_FLAGS,
             Self::Other(v) => v.kind(),
-        }
-    }
-
-    fn is_nested(&self) -> bool {
-        match self {
-            Self::AllowedIps(_) => true,
-            Self::Other(attr) => attr.is_nested(),
-            _ => false,
         }
     }
 
@@ -259,7 +254,13 @@ impl WireguardPeerAttribute {
                 }
             }
             Self::Other(nla) if is_known_peer_attr(nla.kind_bare()) => {
-                if let Self::AllowedIps(ips) = parse_raw_attr(nla)? {
+                let parsed = parse_raw_attr(nla)?;
+                check_known_nla_flags(
+                    nla.kind(),
+                    parsed.kind(),
+                    "WireGuard peer",
+                )?;
+                if let Self::AllowedIps(ips) = parsed {
                     for ip in ips {
                         ip.validate()?;
                     }
@@ -357,11 +358,30 @@ impl<'a> Parseable<NlaBuffer<'a>> for WireguardPeerAttribute {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+
     use netlink_packet_core::{
-        Emitable, Nla, NlaBuffer, Parseable, NLA_F_NESTED, NLA_TYPE_MASK,
+        Emitable, Nla, NlaBuffer, Parseable, NLA_F_NESTED, NLA_F_NET_BYTEORDER,
+        NLA_TYPE_MASK,
     };
 
     use super::*;
+    use crate::{WireguardAddressFamily, WireguardAllowedIpAttr};
+
+    fn valid_allowed_ips_payload() -> Vec<u8> {
+        let mut payload = Vec::new();
+        WireguardAllowedIp::new(
+            0,
+            vec![
+                WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
+                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                WireguardAllowedIpAttr::Cidr(32),
+            ],
+        )
+        .emit(&mut payload)
+        .unwrap();
+        payload
+    }
 
     #[test]
     fn last_handshake_uses_native_endian_struct_fields() {
@@ -410,6 +430,53 @@ mod tests {
             endpoint,
         ));
         assert!(valid_endpoint.emit(&mut Vec::new()).is_ok());
+    }
+
+    #[test]
+    fn raw_known_peer_attributes_require_canonical_flags() {
+        let mut endpoint = vec![0; 16];
+        endpoint[..2].copy_from_slice(&2u16.to_ne_bytes());
+        let allowed_ips = valid_allowed_ips_payload();
+        let invalid_attributes = [
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ENDPOINT | NLA_F_NESTED,
+                endpoint.clone(),
+            )),
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ENDPOINT | NLA_F_NET_BYTEORDER,
+                endpoint,
+            )),
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ALLOWEDIPS,
+                allowed_ips.clone(),
+            )),
+            WireguardPeerAttribute::Other(DefaultNla::new(
+                WGPEER_A_ALLOWEDIPS | NLA_F_NESTED | NLA_F_NET_BYTEORDER,
+                allowed_ips.clone(),
+            )),
+        ];
+        for attribute in invalid_attributes {
+            let mut output = vec![0xa5];
+            assert!(attribute.emit(&mut output).is_err());
+            assert_eq!(output, [0xa5]);
+        }
+
+        let valid = WireguardPeerAttribute::Other(DefaultNla::new(
+            WGPEER_A_ALLOWEDIPS | NLA_F_NESTED,
+            allowed_ips,
+        ));
+        assert!(valid.emit(&mut Vec::new()).is_ok());
+    }
+
+    #[test]
+    fn nested_flags_are_part_of_kind() {
+        let peer = WireguardPeer::new(7, Vec::new());
+        assert_eq!(Nla::kind(&peer), 7 | NLA_F_NESTED);
+        assert!(Nla::is_nested(&peer));
+
+        let allowed_ips = WireguardPeerAttribute::AllowedIps(Vec::new());
+        assert_eq!(Nla::kind(&allowed_ips), WGPEER_A_ALLOWEDIPS | NLA_F_NESTED);
+        assert!(Nla::is_nested(&allowed_ips));
     }
 
     #[test]
